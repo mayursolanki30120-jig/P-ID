@@ -1,0 +1,321 @@
+/* P&ID Designer — lint.css (drawing checker, js/lint.js)
+ * Check tab in the right panel, issue list, rule popover, toolbar badge and the highlight ring on the canvas.
+ * Uses the base.css tokens only, so light and dark themes follow automatically.
+ */
+
+/* ================================================================================================================
+ * Tab bar: five tabs share the right panel's width
+ * ============================================================================================================== */
+
+
+
+#right-tabs .tab-check { gap: 5px; }
+#right-tabs .tab-check svg.icon { flex: none; color: var(--text-faint); transition: color var(--t-fast); }
+#right-tabs .tab-check:hover svg.icon, #right-tabs .tab-check[aria-selected="true"] svg.icon { color: var(--accent); }
+#right-tabs .lint-tab-badge { min-width: 17px; justify-content: center; padding: 0 5px; font-variant-numeric: tabular-nums; }
+#right-tabs .lint-tab-badge[hidden] { display: none; }
+
+/* lint.js sets .lint-narrow / .lint-tight from the panel width */
+#right-tabs.has-check.lint-narrow { padding: 0 3px; gap: 0; }
+#right-tabs.has-check.lint-narrow .tab { padding: 0 7px; }
+#right-tabs.has-check.lint-narrow .tab::after { left: 5px; right: 5px; }
+#right-tabs.lint-narrow .tab-check .tab-check-label { display: none; }
+#right-tabs.has-check.lint-tight .tab { padding: 0 6px; font-size: 12px; }
+#right-tabs.has-check.lint-tight .tab::after { left: 4px; right: 4px; }
+#right-tabs.lint-tiny { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
+#right-tabs.lint-tiny::-webkit-scrollbar { display: none; }
+#right-tabs.lint-tiny .tab { flex: none; }
+
+/* ================================================================================================================
+ * Toolbar button badge
+ * ============================================================================================================== */
+
+#toolbar .tb-action[data-action="tools.check"] { position: relative; }
+.lint-tb-badge {
+  /* icon-only toolbar: a small count at the button's top-right corner, clear of the shield icon */
+  position: absolute;
+  top: -5px;
+  right: -9px;
+  min-width: 8px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 9px;
+  border: 2px solid var(--panel);
+  background: var(--text-faint);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  box-sizing: content-box;
+  z-index: 1;
+}
+.lint-tb-badge[hidden] { display: none; }
+.lint-tb-badge.danger { background: var(--danger); }
+.lint-tb-badge.warn { background: var(--warn); }
+[data-theme="dark"] .lint-tb-badge.danger, [data-theme="dark"] .lint-tb-badge.warn { color: #15181d; }
+#toolbar:not(.compact) .lint-tb-badge {
+  position: static;
+  margin-left: -1px;
+  border: 0;
+  min-width: 12px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  line-height: 16px;
+}
+
+/* ================================================================================================================
+ * Check pane
+ * ============================================================================================================== */
+
+#check-panel.lint { position: relative; overflow: hidden; }
+
+.lint-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 42px;
+  padding: 6px 8px 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.lint-head .spacer { flex: 1 1 auto; }
+.lint-counts { display: flex; gap: 4px; min-width: 0; }
+.lint-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--panel-2);
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background var(--t-fast), border-color var(--t-fast);
+}
+.lint-count:hover { border-color: var(--border-strong); }
+.lint-count:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.lint-count.sev-error:not(.zero) { background: var(--danger-weak); color: var(--danger); }
+.lint-count.sev-warning:not(.zero) { background: var(--warn-weak); color: var(--warn); }
+.lint-count.sev-info:not(.zero) { background: var(--accent-weak); color: var(--accent-ink); }
+.lint-count.zero { opacity: 0.7; }
+.lint-count.zero svg.icon { color: var(--text-faint); }
+
+.lint-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+}
+.lint-fixall { gap: 5px; }
+.lint-fixall .lint-fixall-n { height: 16px; padding: 0 5px; background: rgba(255, 255, 255, 0.22); color: inherit; }
+.lint-when { margin-left: auto; font-size: 11.5px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lint-when.stale { color: var(--warn); }
+
+.lint-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 0 10px; }
+
+.lint-group + .lint-group { margin-top: 2px; }
+.lint-group-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  background: var(--panel);
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+.lint-group-title:hover { color: var(--text); }
+.lint-group-title:focus-visible { outline: none; box-shadow: inset var(--focus-ring); }
+.lint-group-title .chev { color: var(--text-faint); transition: transform var(--t-fast); }
+.lint-group.collapsed .lint-group-title .chev { transform: rotate(-90deg); }
+.lint-group.collapsed .lint-group-body { display: none; }
+.lint-group-n { height: 16px; padding: 0 6px; letter-spacing: 0; }
+.lint-group-n.sev-error { background: var(--danger-weak); color: var(--danger); }
+.lint-group-n.sev-warning { background: var(--warn-weak); color: var(--warn); }
+.lint-group-n.sev-info { background: var(--accent-weak); color: var(--accent-ink); }
+
+.lint-issue {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 6px;
+  padding: 7px 8px 7px 8px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  outline: none;
+  transition: background var(--t-fast);
+}
+.lint-issue:hover { background: var(--hover); }
+.lint-issue:focus-visible { box-shadow: inset var(--focus-ring); }
+.lint-issue.active { background: var(--accent-weak); }
+.lint-issue.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.lint-issue-icon { flex: none; display: inline-flex; margin-top: 1px; }
+.lint-issue.sev-error .lint-issue-icon { color: var(--danger); }
+.lint-issue.sev-warning .lint-issue-icon { color: var(--warn); }
+.lint-issue.sev-info .lint-issue-icon { color: var(--accent); }
+.lint-issue-text { flex: 1 1 auto; min-width: 0; }
+.lint-issue-msg { color: var(--text); font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.lint-issue-rule { margin-top: 2px; color: var(--text-faint); font-size: 11px; line-height: 1.3; }
+.lint-fix { flex: none; gap: 4px; margin-top: -1px; padding: 0 7px; }
+.lint-fix svg.icon { color: var(--text-dim); }
+.lint-fix.safe svg.icon { color: var(--success); }
+.lint-issue:not(:hover):not(.active):not(:focus-within) .lint-fix:not(.safe) { border-color: transparent; background: transparent; box-shadow: none; }
+
+.lint-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 44px 24px;
+  text-align: center;
+}
+.lint-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  background: var(--success-weak);
+  color: var(--success);
+}
+.lint-empty-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.lint-empty-text { max-width: 230px; font-size: 12px; line-height: 1.45; color: var(--text-dim); }
+
+.lint-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.lint-live { gap: 6px; }
+.lint-rules-link {
+  margin-left: auto;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.lint-rules-link:hover { color: var(--accent-ink); text-decoration: underline; }
+.lint-rules-link:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* ---------- rule popover ---------- */
+
+.lint-pop {
+  position: absolute;
+  top: 46px;
+  right: 8px;
+  left: 8px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 52px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-2);
+  animation: lint-pop-in var(--t-med) var(--ease);
+}
+@keyframes lint-pop-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.lint-pop-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 6px 12px; border-bottom: 1px solid var(--border); }
+.lint-pop-title { font-size: 12.5px; font-weight: 650; color: var(--text); }
+.lint-pop-body { overflow: auto; padding: 4px; }
+.lint-pop-rule {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.lint-pop-rule:hover { background: var(--hover); }
+.lint-pop-rule .checkbox { margin-top: 1px; flex: none; }
+.lint-dot { flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: var(--text-faint); }
+.lint-dot.sev-error { background: var(--danger); }
+.lint-dot.sev-warning { background: var(--warn); }
+.lint-dot.sev-info { background: var(--accent); }
+.lint-pop-rule-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.lint-pop-rule-name { font-size: 12.5px; color: var(--text); line-height: 1.3; }
+.lint-pop-rule-desc { font-size: 11px; color: var(--text-faint); line-height: 1.35; }
+.lint-pop-foot { padding: 7px 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-faint); }
+
+/* ================================================================================================================
+ * Canvas highlight (overlay layer 'lint', world coordinates; strokes keep their screen width)
+ * ============================================================================================================== */
+
+.ov-lint { pointer-events: none; }
+.lint-mark { --lint-c: var(--accent); }
+.lint-mark.sev-error { --lint-c: #dc2626; }
+.lint-mark.sev-warning { --lint-c: #d97706; }
+.lint-mark.sev-info { --lint-c: #2563eb; }
+.lint-ring {
+  fill: none;
+  stroke: var(--lint-c);
+  stroke-width: 2.2;
+  vector-effect: non-scaling-stroke;
+}
+.lint-mark:not(.preview) .lint-ring:not(.lint-pulse) { fill: var(--lint-c); fill-opacity: 0.07; }
+.lint-mark.preview .lint-ring { stroke-dasharray: 5 3; stroke-width: 1.6; }
+.lint-halo {
+  fill: none;
+  stroke: var(--lint-c);
+  stroke-opacity: 0.32;
+  stroke-width: 9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.lint-mark.preview .lint-halo { stroke-opacity: 0.2; }
+.lint-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: lint-pulse 1s var(--ease) 3;
+}
+.lint-pulse-halo { animation: lint-pulse-halo 1s var(--ease) 3; }
+@keyframes lint-pulse { from { transform: scale(1); opacity: 0.95; } to { transform: scale(1.45); opacity: 0; } }
+@keyframes lint-pulse-halo { from { stroke-width: 9; stroke-opacity: 0.55; } to { stroke-width: 26; stroke-opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .lint-pulse, .lint-pulse-halo { animation: none; opacity: 0; }
+  .lint-pop { animation: none; }
+}
+
+/* Toasts move left of the right panel while the Check tab is open, so they never cover the issue list. */
+body:has(#check-panel:not([hidden])) #app:not(.right-collapsed) ~ #toast-root {
+  right: calc(var(--lint-rp-w, 312px) + 16px);
+}

@@ -1,0 +1,318 @@
+/* P&ID Designer — 3D walkthrough & insight tools (js/walk3d.js).
+ * Floating panels over the 3D view (.v3d): insight buttons in the tool bar, measure / section cards (left, below the
+ * bar), clash list (right), walk / plan HUD (top centre, below the P&ID | 3D switch), minimap (bottom right),
+ * numbered clash badges, crosshair while the mouse is locked, plot plan SVG overlay. Light + dark via base.css tokens. */
+
+/* ---------------------------------------------------------------- insight tool bar (top right) */
+.w3-bar {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+}
+.w3-tools { display: flex; align-items: center; gap: 2px; }
+.w3-tools .icon-btn.sm { width: 26px; height: 26px; border-radius: 6px; }
+
+/* ---------------------------------------------------------------- cards (measure, section) */
+.w3-stack {
+  position: absolute;
+  top: 52px;
+  left: 12px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 268px;
+  pointer-events: none;
+}
+.w3-stack > * { pointer-events: auto; }
+.w3-card {
+  padding: 8px 10px 9px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel) 95%, transparent);
+  box-shadow: var(--shadow-1);
+  backdrop-filter: blur(6px);
+  font-size: 12px;
+  color: var(--text);
+}
+.w3-card-head { display: flex; align-items: center; gap: 6px; margin: -2px -4px 6px 0; min-height: 24px; }
+.w3-card-head b { font-weight: 650; }
+.w3-card-head .icon-btn.sm { width: 22px; height: 22px; border-radius: 5px; }
+.w3-ic { display: inline-flex; align-items: center; color: var(--accent-ink); flex: 0 0 auto; }
+.w3-hint { color: var(--text-dim); font-size: 11.5px; margin-bottom: 4px; }
+.w3-link {
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font-size: 11.5px;
+}
+.w3-link:hover { background: var(--hover); }
+
+/* measure rows */
+.w3-mrow {
+  display: grid;
+  grid-template-columns: 20px auto 1fr;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  border-top: 1px solid var(--border);
+}
+.w3-mrow.live { color: var(--text-dim); }
+.w3-mn {
+  display: inline-flex;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  border-radius: 8px;
+  background: var(--accent-weak);
+  color: var(--accent-ink);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+}
+.w3-md { font-weight: 650; font-size: 13px; }
+.w3-mc { font-size: 10.5px; text-align: right; white-space: nowrap; }
+
+/* section card */
+.w3-seg { display: flex; width: 100%; margin-bottom: 8px; }
+.w3-seg > button { flex: 1 1 0; justify-content: center; }
+.w3-range-row { display: flex; align-items: center; gap: 8px; }
+.w3-range { flex: 1 1 auto; min-width: 0; accent-color: var(--accent); }
+.w3-val { min-width: 74px; text-align: right; font-size: 11.5px; color: var(--text-dim); }
+
+/* ---------------------------------------------------------------- clash list (right) */
+.w3-clash {
+  position: absolute;
+  top: 52px;
+  right: 12px;
+  bottom: 52px;
+  z-index: 3;
+  width: 318px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-2);
+  font-size: 12px;
+  overflow: hidden;
+}
+.w3-clash-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 7px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.w3-clash-head b { font-weight: 650; }
+.w3-clash-head .icon-btn.sm { width: 26px; height: 26px; border-radius: 6px; }
+.w3-clash-sum { display: flex; align-items: center; gap: 6px; padding: 8px 12px 4px; flex-wrap: wrap; }
+.w3-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 11px;
+  font-size: 11.5px;
+  background: var(--panel-3);
+  color: var(--text-dim);
+}
+.w3-pill b { font-variant-numeric: tabular-nums; }
+.w3-pill.bad { background: var(--danger-weak); color: var(--danger); }
+.w3-pill.warn { background: var(--warn-weak); color: var(--warn); }
+.w3-pill.ok { background: var(--success-weak); color: var(--success); }
+.w3-clash-opts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 12px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-dim);
+}
+.w3-clash-opts .checkbox-label { gap: 5px; }
+.w3-clr { display: inline-flex; align-items: center; gap: 5px; }
+.w3-num { width: 58px; height: 24px; }
+.w3-clash-list { flex: 1 1 auto; overflow: auto; padding: 4px; }
+.w3-crow {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 7px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  outline: none;
+  border: 1px solid transparent;
+}
+.w3-crow + .w3-crow { margin-top: 1px; }
+.w3-crow:hover { background: var(--hover); }
+.w3-crow:focus-visible { box-shadow: var(--focus-ring); }
+.w3-crow.cur { background: var(--accent-weak); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.w3-cn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 11px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  background: #e11d48;
+}
+.w3-crow.warning .w3-cn { background: #f59e0b; }
+.w3-cmain { min-width: 0; flex: 1 1 auto; }
+.w3-ct { color: var(--text); line-height: 1.35; overflow-wrap: anywhere; }
+.w3-cs { font-size: 10.5px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.w3-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 18px;
+  text-align: center;
+  color: var(--text);
+}
+.w3-ok { color: var(--success); display: inline-flex; }
+
+/* the zoom buttons / hint make room for the clash list */
+.v3d.w3-clash-open .v3d-hint { display: none; }
+
+/* numbered clash badges projected over the 3D markers */
+.w3-badges { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
+.w3-badge {
+  position: absolute;
+  left: 0;
+  top: 0;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  border: 1.5px solid #fff;
+  background: #e11d48;
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  pointer-events: auto;
+  cursor: pointer;
+  will-change: transform;
+}
+.w3-badge.warning { background: #f59e0b; }
+.w3-badge.cur { transform-origin: center; outline: 2px solid var(--accent); outline-offset: 1px; z-index: 1; }
+
+/* ---------------------------------------------------------------- HUD (walk / plan) */
+.w3-hud {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 40px);
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  box-shadow: var(--shadow-1);
+  backdrop-filter: blur(6px);
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.w3-hud[hidden] { display: none; }
+.w3-hud-t { display: inline-flex; align-items: center; gap: 5px; font-weight: 650; color: var(--text); }
+.w3-keys { display: inline-flex; align-items: center; gap: 2px; }
+.w3-keys .kbd { min-width: 18px; text-align: center; }
+.w3-tog { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--text); }
+.w3-hud .btn-sm { height: 24px; }
+
+/* with the HUD at the top centre the stack keeps to the left, the clash list to the right */
+.v3d.w3-walk .w3-stack, .v3d.w3-plan .w3-stack,
+.v3d.w3-walk .w3-clash, .v3d.w3-plan .w3-clash { top: 92px; }
+.v3d.w3-plan .v3d-hint { display: none; }
+
+/* ---------------------------------------------------------------- walk mode */
+.v3d.w3-walk .v3d-canvas canvas { cursor: crosshair; }
+.v3d.w3-walk .v3d-hint { display: none; }
+.w3-cross {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 2;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  pointer-events: none;
+  display: none;
+}
+.w3-cross::before, .w3-cross::after {
+  content: "";
+  position: absolute;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+.w3-cross::before { left: 8px; top: 0; width: 2px; height: 18px; }
+.w3-cross::after { top: 8px; left: 0; height: 2px; width: 18px; }
+.v3d.w3-locked .w3-cross, .v3d.w3-walk.w3-measuring .w3-cross { display: block; }
+.v3d.w3-measuring .v3d-canvas canvas { cursor: crosshair; }
+
+.w3-mini {
+  position: absolute;
+  right: 12px;
+  bottom: 52px;
+  z-index: 3;
+  width: 190px;
+  height: 190px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: var(--shadow-2);
+  cursor: pointer;
+  background: var(--panel);
+}
+.w3-mini[hidden] { display: none; }
+.v3d.w3-clash-open .w3-mini { right: 342px; }
+
+/* ---------------------------------------------------------------- plot plan */
+.w3-plan-svg { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+.v3d.w3-plan { background: #fbfbfa; }
+.v3d.w3-plan .v3d-canvas canvas { cursor: grab; }
+.v3d.w3-plan .v3d-labels, .v3d.w3-plan .v3d-legend { display: none; }
+[data-theme="dark"] .v3d.w3-plan .w3-plan-svg { filter: none; }
+
+/* layout reacts to the width of the 3D view itself (side panels open / closed), not the window */
+.v3d { container-type: inline-size; container-name: v3d; }
+@container v3d (max-width: 940px) {
+  /* narrow view: the insight bar drops below the view bar so it never hides under the P&ID | 3D switch */
+  .w3-bar { top: 50px; right: auto; left: 12px; }
+  .w3-stack { top: 92px; }
+  .w3-clash { top: 92px; }
+  .v3d.w3-walk .w3-stack, .v3d.w3-plan .w3-stack,
+  .v3d.w3-walk .w3-clash, .v3d.w3-plan .w3-clash { top: 132px; }
+  .w3-hud { top: auto; bottom: 12px; }
+  .v3d.w3-walk .v3d-legend, .v3d.w3-plan .v3d-legend { display: none; }
+}
+@container v3d (max-width: 760px) {
+  .w3-clash { width: 270px; }
+  .v3d.w3-clash-open .w3-mini { display: none; }
+  .w3-keys { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .w3-badge { transition: none; } }

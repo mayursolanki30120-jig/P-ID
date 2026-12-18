@@ -1,0 +1,41 @@
+/*
+ * Integration polish shared by several feature modules (loaded last).
+ * Small layout fixes that only make sense once every feature is on screen together.
+ */
+
+/* Right panel: six tabs share the strip. When it is tight, the Assistant tab shows only its sparkles icon
+   (tooltip + aria via title), so the Calc tab is never scrolled out of sight at the default 312 px width. */
+#right-tabs.lint-tight .tab-assistant .tab-assistant-label { display: none; }
+#right-tabs.lint-tight .tab-assistant svg.icon { margin: 0 1px; }
+
+/* Toolbar: first squeeze step drops the labels of the secondary actions only (Save version, Designer), so the main
+   feature buttons (Assistant, Check, Simulate, Documents, Export) keep their names on wide screens. */
+#toolbar.compact-minor .tb-minor .tb-label { display: none; }
+#toolbar.compact-minor .btn.tb-action.tb-minor { width: 30px; padding: 0; justify-content: center; }
+
+/* ---------------------------------------------------------------- Command palette (js/command-palette.js, Ctrl+K) */
+.modal-backdrop:has(> .cmdk-modal) { align-items: flex-start; padding-top: 12vh; }
+.cmdk-modal .modal-head { display: none; }
+.cmdk-modal .modal-body { padding: 0; display: flex; flex-direction: column; max-height: min(62vh, 560px); }
+.cmdk-search { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); color: var(--text-faint); }
+.cmdk-search .cmdk-input { flex: 1; border: 0; background: transparent; box-shadow: none; height: 32px; font-size: 15px; padding: 0; color: var(--text); }
+.cmdk-search .cmdk-input:focus { outline: none; box-shadow: none; }
+.cmdk-search .cmdk-input::-webkit-search-cancel-button { display: none; }
+.cmdk-list { flex: 1; overflow-y: auto; padding: 6px; overscroll-behavior: contain; }
+.cmdk-head { padding: 8px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-faint); }
+.cmdk-row { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 10px; border-radius: var(--radius-sm); cursor: pointer; color: var(--text); }
+.cmdk-row[aria-selected="true"] { background: var(--accent-weak); }
+.cmdk-row[aria-selected="true"] .cmdk-label { color: var(--accent-ink, var(--accent)); }
+.cmdk-row.disabled { opacity: 0.5; cursor: default; }
+.cmdk-ic { flex: 0 0 16px; display: inline-flex; justify-content: center; color: var(--text-dim); }
+.cmdk-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmdk-group { flex: 0 0 auto; font-size: 11.5px; color: var(--text-faint); padding: 1px 7px; border-radius: 999px; background: var(--panel-2); }
+.cmdk-kbd { flex: 0 0 auto; font-size: 11px; }
+.cmdk-empty { padding: 28px 12px; text-align: center; color: var(--text-dim); }
+.cmdk-foot { display: flex; align-items: center; gap: 14px; padding: 7px 14px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-faint); }
+.cmdk-foot .kbd { margin-right: 2px; font-size: 10.5px; }
+.cmdk-foot .cmdk-count { margin-left: auto; }
+
+/* Simulation bar (css/sim.css): on narrow canvases (1280 px window with both side panels and the simulation dock open)
+   the bar used to scroll sideways with a hidden scrollbar, hiding the speeds, reset and click modes. Wrap instead. */
+#center .sim-bar { flex-wrap: wrap; overflow: visible; row-gap: 4px; }

@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="P&amp;ID Designer — offline Piping &amp; Instrumentation Diagram editor">
+  <title>P&amp;ID Designer</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Cpath d='M3 16h5M24 16h5' stroke='%23fff' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M8 9.5v13L16 16zM24 9.5v13L16 16z' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linejoin='round'/%3E%3Cpath d='M16 16V6.5' stroke='%23fff' stroke-width='2.2'/%3E%3Ccircle cx='16' cy='5.5' r='2.6' fill='%23fff'/%3E%3C/svg%3E">
+
+  <!-- Apply the saved (or system) theme before the first paint so the app never flashes the wrong colours. -->
+  <script>
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('pid.theme'); } catch (e) { /* storage unavailable */ }
+      if (t !== 'light' && t !== 'dark') {
+        t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
+
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/editor.css">
+  <link rel="stylesheet" href="css/pipes.css">
+  <link rel="stylesheet" href="css/palette.css">
+  <link rel="stylesheet" href="css/properties.css">
+  <link rel="stylesheet" href="css/history.css">
+  <link rel="stylesheet" href="css/designer.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/view3d.css">
+  <link rel="stylesheet" href="css/chat.css">
+  <link rel="stylesheet" href="css/lint.css">
+  <link rel="stylesheet" href="css/quality.css">
+  <link rel="stylesheet" href="css/sim.css">
+  <link rel="stylesheet" href="css/sheets.css">
+  <link rel="stylesheet" href="css/procdata.css">
+  <link rel="stylesheet" href="css/docs.css">
+  <link rel="stylesheet" href="css/exchange.css">
+  <link rel="stylesheet" href="css/aiplus.css">
+  <link rel="stylesheet" href="css/diff.css">
+  <link rel="stylesheet" href="css/walk3d.css">
+  <link rel="stylesheet" href="css/integ.css">
+</head>
+<body>
+  <div id="app" class="loading">
+    <header id="topbar">
+      <div id="brand" title="P&amp;ID Designer">
+        <svg class="brand-logo" width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="7" fill="currentColor"/>
+          <path d="M3 16h5M24 16h5" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+          <path d="M8 9.5v13L16 16zM24 9.5v13L16 16z" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/>
+          <path d="M16 16V6.5" stroke="#fff" stroke-width="2.2"/>
+          <circle cx="16" cy="5.5" r="2.6" fill="#fff"/>
+        </svg>
+        <span class="brand-name">P&amp;ID Designer</span>
+      </div>
+      <nav id="menubar" aria-label="Main menu"></nav>
+      <div id="project-title" title="Current project"></div>
+      <div id="topbar-right">
+        <span id="save-status" aria-live="polite"></span>
+        <button id="theme-btn" class="icon-btn" type="button" data-command="view.toggleTheme" data-tip="Toggle theme" data-tip-pos="bottom-left" aria-label="Toggle light / dark theme">
+          <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 1 1 9.8 3.5a6.8 6.8 0 0 0 10.7 10.7z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="toolbar" role="toolbar" aria-label="Tools"></div>
+
+    <main id="workspace">
+      <aside id="left-panel" aria-label="Component palette">
+        <div id="palette"></div>
+      </aside>
+      <div id="left-resizer" class="resizer" role="separator" aria-orientation="vertical" aria-label="Resize palette"></div>
+
+      <section id="center" aria-label="Drawing sheet">
+        <div id="canvas-wrap"></div>
+        <div id="canvas-html-overlay"></div>
+        <div id="zoom-controls"></div>
+      </section>
+
+      <div id="right-resizer" class="resizer" role="separator" aria-orientation="vertical" aria-label="Resize side panel"></div>
+      <aside id="right-panel" aria-label="Side panel">
+        <div id="right-tabs" class="tabs" role="tablist">
+          <button type="button" class="tab active" role="tab" data-tab="props" aria-selected="true" aria-controls="props">Properties</button>
+          <button type="button" class="tab" role="tab" data-tab="history" aria-selected="false" aria-controls="history-panel">History</button>
+          <button type="button" class="tab" role="tab" data-tab="versions" aria-selected="false" aria-controls="versions-panel">Versions</button>
+        </div>
+        <div id="props" class="tab-pane active" role="tabpanel"></div>
+        <div id="history-panel" class="tab-pane" role="tabpanel" hidden></div>
+        <div id="versions-panel" class="tab-pane" role="tabpanel" hidden></div>
+      </aside>
+    </main>
+
+    <footer id="statusbar">
+      <span id="status-hint" class="status-item status-grow"></span>
+      <span id="status-cursor" class="status-item mono"></span>
+      <span id="status-zoom" class="status-item mono"></span>
+      <span id="status-sel" class="status-item"></span>
+      <span id="status-count" class="status-item"></span>
+      <span id="status-save" class="status-item"></span>
+    </footer>
+  </div>
+
+  <!-- Start-up splash: shown while #app has the "loading" class; app.js fades it out once the app is ready. -->
+  <div id="splash" role="status" aria-live="polite">
+    <div class="splash-card">
+      <svg class="splash-logo" width="44" height="44" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="7" fill="currentColor"/>
+        <path d="M3 16h5M24 16h5" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+        <path d="M8 9.5v13L16 16zM24 9.5v13L16 16z" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M16 16V6.5" stroke="#fff" stroke-width="2.2"/>
+        <circle cx="16" cy="5.5" r="2.6" fill="#fff"/>
+      </svg>
+      <div class="splash-name">P&amp;ID Designer</div>
+      <div class="splash-bar" aria-hidden="true"><span></span></div>
+      <div class="splash-msg">Loading…</div>
+    </div>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="menu-root"></div>
+  <div id="toast-root" aria-live="polite"></div>
+
+  <noscript><div class="noscript">P&amp;ID Designer needs JavaScript enabled.</div></noscript>
+
+  <script src="js/core.js"></script>
+  <script src="js/model.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/symbols/valves.js"></script>
+  <script src="js/symbols/equipment.js"></script>
+  <script src="js/symbols/vessels.js"></script>
+  <script src="js/symbols/instruments.js"></script>
+  <script src="js/symbols/piping.js"></script>
+  <script src="js/sheet.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/history.js"></script>
+  <script src="js/projects.js"></script>
+  <script src="js/editor.js"></script>
+  <script src="js/pipes.js"></script>
+  <script src="js/palette.js"></script>
+  <script src="js/properties.js"></script>
+  <script src="js/designer.js"></script>
+  <script src="js/export.js"></script>
+  <script src="js/sample.js"></script>
+  <script src="vendor/three.min.js"></script>
+  <script src="js/view3d.js"></script>
+  <script src="js/ai/autodraw.js"></script>
+  <script src="js/ai/rules.js"></script>
+  <script src="js/ai/claude.js"></script>
+  <script src="js/ai/edit.js"></script>
+  <script src="js/ai/review.js"></script>
+  <script src="js/chat.js"></script>
+  <script src="js/lint.js"></script>
+  <script src="js/quality.js"></script>
+  <script src="js/tidy.js"></script>
+  <script src="js/sim-model.js"></script>
+  <script src="js/sim.js"></script>
+  <script src="js/sheets.js"></script>
+  <script src="js/procdata-lib.js"></script>
+  <script src="js/procdata.js"></script>
+  <script src="js/procdata-ui.js"></script>
+  <script src="js/sheets-tools.js"></script>
+  <script src="js/docs-gen.js"></script>
+  <script src="js/docs-xlsx.js"></script>
+  <script src="js/docs.js"></script>
+  <script src="js/exchange-dexpi.js"></script>
+  <script src="js/exchange-dxf.js"></script>
+  <script src="js/exchange-3d.js"></script>
+  <script src="js/exchange-underlay.js"></script>
+  <script src="js/exchange.js"></script>
+  <script src="js/diff.js"></script>
+  <script src="js/walk3d.js"></script>
+  <script src="js/ai/templates.js"></script>
+  <script src="js/ai/explain.js"></script>
+  <script src="js/ai/vision.js"></script>
+  <script src="js/ai/voice.js"></script>
+  <script src="js/command-palette.js"></script>
+  <script src="js/app.js"></script>
+  <script>
+    // Watchdog: if app.js never finishes booting (missing or broken file), say so instead of spinning forever.
+    setTimeout(function () {
+      if (window.PID && PID.App && (PID.App.ready || PID.App.failed)) return;
+      var s = document.getElementById('splash');
+      if (!s) return;
+      s.classList.add('slow');
+      var m = s.querySelector('.splash-msg');
+      if (m) m.textContent = 'This is taking longer than expected. If nothing happens, reload the page or check the browser console.';
+    }, 15000);
+  </script>
+</body>
+</html>

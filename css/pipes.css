@@ -1,0 +1,72 @@
+/* P&ID Designer — pipes.css
+ * Pipe tool overlay (preview, port markers, snap targets, tee marker), pipe editing handles and the inline
+ * insertion highlight. Overlay geometry sits on the (always white) paper, so the marker colours are fixed,
+ * high-contrast hues that read on white in both themes; UI tokens come from base.css.
+ */
+
+:root {
+  --pp-accent: var(--selection, #2563eb);
+  --pp-ok: #16a34a;          /* snapped port */
+  --pp-tee: #ea580c;         /* tee onto a line */
+  --pp-knob: #ffffff;
+}
+:root[data-theme="dark"] {
+  --pp-accent: #2563eb;      /* the paper stays white: keep the light-theme blue for contrast */
+}
+
+/* ---------------------------------------------------------------- overlay layers never take the pointer */
+.ov-pipe-tool, .ov-pipe-ports, .ov-pipe-edit,
+.ov-pipe-tool *, .ov-pipe-ports *, .ov-pipe-edit * { pointer-events: none; }
+
+/* ---------------------------------------------------------------- live preview of the line being drawn */
+.pp-preview {
+  color: var(--pp-accent);
+  opacity: 0.7;
+}
+.pp-preview .label { display: none; }
+
+.pp-vertex-dot { fill: var(--pp-knob); stroke: var(--pp-accent); }
+.pp-start-dot { fill: var(--pp-knob); stroke: var(--pp-accent); }
+.pp-start-dot.connected { fill: var(--pp-ok); stroke: var(--pp-knob); }
+.pp-cursor-dot { fill: var(--pp-accent); opacity: 0.85; }
+
+/* ---------------------------------------------------------------- port markers */
+.pp-port { fill: var(--pp-knob); stroke: var(--pp-accent); }
+.pp-port.static { opacity: 0.55; }
+.pp-port.near { opacity: 1; }
+.pp-port.connected { fill: var(--pp-accent); stroke: var(--pp-knob); }
+
+/* snapped port: green ring + dot */
+.pp-snap-ring { fill: none; stroke: var(--pp-ok); opacity: 0.9; }
+.pp-snap-dot { fill: var(--pp-ok); stroke: var(--pp-knob); }
+
+/* tee onto a line: orange segment glow + diamond */
+.pp-tee-seg { fill: none; stroke: var(--pp-tee); stroke-linecap: round; opacity: 0.28; }
+.pp-tee-mark { fill: var(--pp-tee); stroke: var(--pp-knob); stroke-linejoin: round; }
+
+/* inline insertion target (component dragged over a line) */
+.pp-inline-target { fill: none; stroke: var(--pp-accent); stroke-linecap: round; opacity: 0.25; pointer-events: none; }
+
+/* ---------------------------------------------------------------- editing handles (selected pipe) */
+.pp-handles { pointer-events: auto; }
+.pp-handle { pointer-events: all; }
+.pp-handle .pp-hit { fill: transparent; stroke: none; pointer-events: all; }
+.pp-handle .pp-knob {
+  fill: var(--pp-knob);
+  stroke: var(--pp-accent);
+  transition: fill var(--t-fast, 0.12s) ease, stroke var(--t-fast, 0.12s) ease;
+}
+.pp-handle:hover .pp-knob { fill: var(--pp-accent); stroke: var(--pp-knob); }
+
+/* segment bars are solid so they read as "drag me sideways" */
+.pp-seg .pp-knob { fill: var(--pp-accent); stroke: var(--pp-knob); }
+.pp-seg:hover .pp-knob { fill: var(--pp-knob); stroke: var(--pp-accent); }
+
+/* end points: hollow = free, filled = connected (green when on a port, orange on a tee) */
+.pp-end .pp-knob { fill: var(--pp-knob); stroke: var(--pp-accent); }
+.pp-end.connected .pp-knob { fill: var(--pp-ok); stroke: var(--pp-knob); }
+.pp-end.connected.tee .pp-knob { fill: var(--pp-tee); }
+.pp-end:hover .pp-knob { stroke: var(--pp-accent); }
+
+/* while a gesture runs, handles must not flicker under the pointer */
+.gesturing .pp-handle .pp-knob { transition: none; }

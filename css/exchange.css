@@ -1,0 +1,127 @@
+/* P&ID Designer — exchange.css
+ * Data exchange dialogs (DEXPI, DXF, 3D, backup / restore: .xch-*) and the trace underlay (chip, panel, editor
+ * overlay: .ul-*). Uses the tokens of css/base.css only, so light and dark themes follow automatically.
+ */
+
+/* ------------------------------------------------------------------------------------------------ dialogs */
+
+.xch-modal .modal-body { padding-top: 14px; }
+.xch-dialog { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.xch-intro { margin: 0; color: var(--text-dim); line-height: 1.45; font-size: 12.5px; }
+
+.xch-stats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 6px;
+}
+.xch-stat {
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 7px 7px 6px; min-width: 0;
+}
+.xch-stat-v { font-size: 16px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--text); }
+.xch-stat-k { font-size: 11px; color: var(--text-faint); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.xch-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: start; gap: 10px; }
+.xch-row-label { font-size: 12px; color: var(--text-dim); padding-top: 5px; font-weight: 550; }
+.xch-row-ctl { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.xch-seg { align-self: flex-start; max-width: 100%; flex-wrap: wrap; }
+
+.xch-opts { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-2); }
+.xch-opt { display: flex; flex-direction: column; gap: 2px; }
+.xch-opt .field-hint { padding-left: 24px; }
+.xch-check { font-size: 12.5px; }
+
+.xch-notes { margin: 0; padding: 8px 12px 8px 28px; border-radius: var(--radius); font-size: 12px; line-height: 1.45; max-height: 140px; overflow: auto; }
+.xch-notes li + li { margin-top: 2px; }
+.xch-notes-warn { background: var(--warn-weak); color: var(--text); }
+.xch-notes-warn li::marker { color: var(--warn); }
+
+.xch-file { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-2); min-width: 0; }
+.xch-file > div { min-width: 0; }
+.xch-file .bold { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xch-file-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; background: var(--accent-weak); color: var(--accent-ink); flex: none; }
+
+.xch-live { display: flex; flex-direction: column; gap: 8px; min-height: 64px; }
+.xch-valid { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; padding: 7px 10px; border-radius: var(--radius); line-height: 1.4; }
+.xch-valid .icon { flex: none; margin-top: 1px; }
+.xch-valid.ok { background: var(--success-weak); color: var(--success); }
+.xch-valid.ok span { color: var(--text); }
+.xch-valid.bad { background: var(--danger-weak); color: var(--danger); }
+
+.xch-layers { display: flex; flex-wrap: wrap; gap: 5px; }
+.xch-layer {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px 2px 6px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--panel); font-size: 11px; font-family: var(--mono); color: var(--text-dim);
+}
+.xch-layer i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18); }
+.xch-layer b { font-weight: 600; color: var(--text-faint); font-family: var(--font); }
+
+.xch-proj-list { max-height: 210px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
+.xch-proj { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12.5px; min-width: 0; }
+.xch-proj + .xch-proj { border-top: 1px solid var(--border); }
+.xch-proj > .truncate { flex: 1 1 auto; }
+.xch-proj-pick { cursor: pointer; }
+.xch-proj-pick:hover { background: var(--hover); }
+
+/* ------------------------------------------------------------------------------------------------ underlay chip */
+
+.ul-chip {
+  position: absolute; left: 12px; bottom: 12px; z-index: 6;
+  display: flex; align-items: center; gap: 2px; padding: 3px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 9px; box-shadow: var(--shadow-1);
+  font-size: 12px; color: var(--text); user-select: none;
+}
+.ul-chip.off .ul-chip-main { color: var(--text-faint); }
+.ul-chip.adjusting { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak), var(--shadow-1); }
+.ul-chip-btn, .ul-chip-main {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border: 0; border-radius: 6px;
+  background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.ul-chip-btn { width: 26px; padding: 0; justify-content: center; color: var(--text-dim); }
+.ul-chip-btn:hover, .ul-chip-main:hover { background: var(--hover); color: var(--text); }
+.ul-chip-btn:focus-visible, .ul-chip-main:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.ul-chip-main[aria-expanded="true"] { background: var(--accent-weak); color: var(--accent-ink); }
+.ul-chip-icon { display: inline-flex; color: var(--accent-ink); }
+.ul-chip-val { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+.ul-chip-done { margin-left: 2px; height: 24px; }
+
+/* ------------------------------------------------------------------------------------------------ underlay panel */
+
+.ul-panel {
+  position: absolute; left: 12px; bottom: 56px; z-index: 7; width: 330px; max-width: calc(100% - 24px);
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-2);
+  display: flex; flex-direction: column; overflow: hidden; color: var(--text);
+  animation: ul-pop var(--t-med) var(--ease);
+}
+@keyframes ul-pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.ul-head { display: flex; align-items: center; gap: 9px; padding: 10px 10px 9px 12px; border-bottom: 1px solid var(--border); }
+.ul-head-icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 7px; background: var(--accent-weak); color: var(--accent-ink); flex: none; }
+.ul-head-text { flex: 1 1 auto; min-width: 0; }
+.ul-title { font-weight: 600; font-size: 13px; }
+.ul-sub { font-size: 11px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ul-body { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+.ul-row { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; gap: 8px; }
+.ul-lbl { font-size: 12px; color: var(--text-dim); }
+.ul-ctl { min-width: 0; display: flex; align-items: center; }
+.ul-inline { gap: 6px; flex-wrap: wrap; }
+.ul-range-row { gap: 10px; }
+.ul-range { flex: 1 1 auto; min-width: 0; accent-color: var(--accent); height: 18px; }
+.ul-val { width: 40px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-dim); }
+.ul-num { width: 64px; text-align: right; }
+.ul-seg { flex-wrap: nowrap; }
+.ul-seg > button { padding: 0 9px; white-space: nowrap; }
+.ul-rot { margin-left: 2px; }
+.ul-foot { display: flex; align-items: center; gap: 6px; padding: 9px 12px; border-top: 1px solid var(--border); background: var(--panel-2); }
+.ul-danger { color: var(--danger); }
+.ul-danger:hover:not(:disabled) { background: var(--danger-weak); color: var(--danger); }
+
+/* ------------------------------------------------------------------------------------------------ editor overlay */
+
+#layer-underlay { pointer-events: none; }
+.ov-underlay .ul-frame { stroke: var(--selection); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.ov-underlay .ul-handle { fill: var(--paper); stroke: var(--selection); stroke-width: 1.5; }
+.ov-underlay .ul-tag {
+  fill: var(--selection); font-family: var(--font); font-weight: 600;
+  paint-order: stroke; stroke: var(--paper); stroke-width: 3px; stroke-linejoin: round;
+}
+.pid-canvas.tool-underlay { cursor: move; }
+
+@media print { .ul-chip, .ul-panel, #layer-underlay { display: none !important; } }

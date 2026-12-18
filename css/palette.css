@@ -1,0 +1,475 @@
+/* P&ID Designer — palette.css
+ * Left-hand component palette (#palette): header with search, collapsible sections, symbol tiles (grid / list),
+ * line-type cells, hover card and drag image. Uses the tokens of base.css (light + dark).
+ */
+
+#palette.pal {
+  overflow: hidden;            /* the header stays put, only .pal-body scrolls */
+  --pal-tile-bg-hover: var(--panel-2);
+  --pal-tile-bg-active: color-mix(in srgb, var(--accent) 13%, var(--panel));
+}
+
+/* ---------------------------------------------- header ---------------------------------------------------- */
+
+.pal-head {
+  flex: none;
+  padding: 8px 10px 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+.pal-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  min-width: 0;
+}
+.pal-title {
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  color: var(--text);
+  white-space: nowrap;
+}
+.pal-count { margin-left: 4px; font-variant-numeric: tabular-nums; }
+.pal-viewseg {
+  display: inline-flex;
+  gap: 1px;
+  padding: 1px;
+  margin: 0 2px;
+  border-radius: 6px;
+  background: var(--panel-3);
+}
+.pal-viewseg .icon-btn.sm { width: 22px; height: 22px; border-radius: 5px; }
+.pal-viewseg .icon-btn.active { background: var(--panel); color: var(--text); box-shadow: var(--shadow-1); }
+[data-theme="dark"] .pal-viewseg .icon-btn.active { background: var(--border-strong); }
+
+.pal-search {
+  position: relative;
+  margin-top: 8px;
+}
+.pal-search-icon {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+.pal-search .pal-search-input {
+  height: 30px;
+  padding: 0 52px 0 29px;
+  border-radius: 7px;
+  background: var(--panel-2);
+  border-color: var(--border);
+}
+.pal-search .pal-search-input:hover { border-color: var(--border-strong); }
+.pal-search .pal-search-input:focus { background: var(--input-bg); border-color: var(--accent); }
+.pal-search-input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
+.pal-search-kbd {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-width: 18px;
+  padding: 0 5px;
+  font-size: 10.5px;
+  line-height: 16px;
+  pointer-events: none;
+  opacity: 0.85;
+}
+.pal-search-input:focus ~ .pal-search-kbd,
+.pal-search-clear:not([hidden]) ~ .pal-search-kbd { display: none; }
+.pal-search-clear {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+}
+.pal-search-clear:hover { background: var(--hover-strong); color: var(--text); }
+
+/* ---------------------------------------------- body & sections ------------------------------------------- */
+
+.pal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-bottom: 16px;
+  scroll-padding-top: 34px;    /* keep focused tiles clear of the sticky section header */
+  --sym-paper: var(--panel);
+}
+
+.pal-sec { border-bottom: 1px solid var(--border); }
+.pal-sec:last-child { border-bottom: 0; }
+.pal-sec-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 0 6px 0 4px;
+  background: var(--panel);
+}
+.pal-sec-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px 0 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  text-align: left;
+  user-select: none;
+}
+.pal-sec-toggle:hover { color: var(--text); }
+.pal-sec-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.pal-chev { display: flex; color: var(--text-faint); transition: transform var(--t-fast) var(--ease); }
+.pal-sec.collapsed .pal-chev { transform: rotate(-90deg); }
+.pal-sec-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pal-sec-count {
+  flex: none;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--panel-3);
+  color: var(--text-faint);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.pal-sec-actions { display: flex; align-items: center; gap: 1px; flex: none; }
+.pal-sec-actions .icon-btn.sm { width: 22px; height: 22px; color: var(--text-faint); }
+.pal-sec-actions .icon-btn.sm:hover { color: var(--text); }
+.pal-sec-body { padding: 0 8px 10px; }
+.pal-sec.collapsed .pal-sec-body { display: none; }
+.pal-sec.collapsed .pal-sec-head { position: static; }
+
+.pal-hint {
+  margin: 6px 4px 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-faint);
+}
+
+/* ---------------------------------------------- tiles (grid view) ----------------------------------------- */
+
+.pal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(70px, 1fr));
+  align-items: start;
+  gap: 2px;
+}
+.pal-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 6px 3px 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--text-dim);
+  cursor: grab;
+  user-select: none;
+  -webkit-user-drag: element;
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+}
+.pal-tile:hover {
+  background: var(--pal-tile-bg-hover);
+  --sym-paper: var(--pal-tile-bg-hover);
+  color: var(--text);
+}
+.pal-tile:active { cursor: grabbing; }
+.pal-tile:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+.pal-tile.placing, .pal-tile.flash {
+  background: var(--pal-tile-bg-active);
+  --sym-paper: var(--pal-tile-bg-active);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent-ink);
+}
+.pal-tile.flash { animation: pal-flash 1.6s var(--ease); }
+.pal-tile.dragging { opacity: 0.45; }
+
+.pal-thumb {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  pointer-events: none;
+}
+.pal-thumb .sym-thumb { width: 44px; height: 44px; }
+.pal-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  width: 100%;
+  font-size: 10.5px;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.pal-meta { display: none; }
+
+/* custom symbols carry a small accent dot */
+.pal-tile.custom::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.75;
+}
+.pal-sec-my .pal-tile.custom::after { display: none; }
+
+/* the "+ New component" tile */
+.pal-tile.pal-new { cursor: pointer; color: var(--accent-ink); }
+.pal-new-thumb {
+  width: 40px;
+  height: 40px;
+  margin: 2px;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+  border-radius: 9px;
+  color: var(--accent-ink);
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+.pal-tile.pal-new:hover .pal-new-thumb { border-color: var(--accent); background: var(--accent-weak); }
+.pal-tile.pal-new .pal-name { color: var(--accent-ink); font-weight: 500; }
+
+/* ---------------------------------------------- tiles (list view) ----------------------------------------- */
+
+.pal-view-list .pal-grid { display: flex; flex-direction: column; gap: 0; }
+.pal-view-list .pal-tile {
+  flex-direction: row;
+  gap: 9px;
+  height: 30px;
+  padding: 0 8px 0 6px;
+  border-radius: 6px;
+  color: var(--text);
+}
+.pal-view-list .pal-thumb, .pal-view-list .pal-thumb .sym-thumb { width: 24px; height: 24px; }
+.pal-view-list .pal-name {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  font-size: 12.5px;
+  line-height: 30px;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+.pal-view-list .pal-meta {
+  display: block;
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+.pal-view-list .pal-tile.custom::after { top: 50%; right: auto; left: 3px; margin-top: -2.5px; }
+.pal-view-list .pal-new-thumb { width: 22px; height: 22px; margin: 1px; border-radius: 6px; }
+.pal-view-list .pal-new-thumb svg { width: 14px; height: 14px; }
+
+/* ---------------------------------------------- line types ------------------------------------------------ */
+
+.pal-lines {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+}
+.pal-lt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
+}
+.pal-lt:hover { background: var(--pal-tile-bg-hover); --sym-paper: var(--pal-tile-bg-hover); color: var(--text); }
+.pal-lt:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
+.pal-lt.active {
+  background: var(--pal-tile-bg-active);
+  --sym-paper: var(--pal-tile-bg-active);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent-ink);
+}
+.pal-lt-prev { display: flex; flex: none; pointer-events: none; }
+.pal-lt-prev .lt-preview { color: var(--text); }
+.pal-lt.active .lt-preview { color: var(--accent-ink); }
+.pal-lt-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.2;
+  -webkit-hyphens: auto;
+  hyphens: auto;               /* "Electromag-netic/Sonic" fits two lines of the narrow cell */
+  pointer-events: none;
+}
+.pal-view-list .pal-lines { grid-template-columns: minmax(0, 1fr); }
+.pal-view-list .pal-lt { height: 28px; gap: 10px; color: var(--text); }
+.pal-view-list .pal-lt-name {
+  display: block; font-size: 12.5px; white-space: nowrap; text-overflow: ellipsis;
+  -webkit-line-clamp: none; line-clamp: none;
+}
+
+/* ---------------------------------------------- search results -------------------------------------------- */
+
+.pal-results { padding: 2px 8px 0; }
+.pal-res-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 0 4px;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+.pal-results .pal-lines + .pal-res-head { margin-top: 6px; }
+.pal-empty { padding-top: 40px; }
+.pal-empty .btn { margin-top: 4px; }
+
+/* ---------------------------------------------- hover card ------------------------------------------------ */
+
+.pal-card {
+  position: fixed;
+  z-index: 1500;
+  display: flex;
+  gap: 12px;
+  width: 280px;
+  padding: 10px 12px 10px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-2);
+  pointer-events: none;
+  animation: pid-fade-in 0.12s var(--ease);
+}
+.pal-card.is-line { flex-direction: column; gap: 8px; width: 236px; }
+.pal-card-thumb {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 84px;
+  height: 84px;
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  --sym-paper: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.pal-card-thumb .sym-thumb { color: var(--ink); }
+.pal-card-lt {
+  display: grid;
+  place-items: center;
+  height: 38px;
+  border-radius: 6px;
+  background: var(--paper);
+  --sym-paper: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.pal-card-lt .lt-preview { color: var(--ink); }
+.pal-card-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.pal-card-name { font-weight: 600; font-size: 13px; line-height: 1.3; overflow-wrap: anywhere; }
+.pal-card-meta { font-size: 11.5px; color: var(--text-dim); line-height: 1.4; }
+.pal-card-meta .mono { font-size: 11px; }
+.pal-card-flags { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
+.pal-card-flags .badge { height: 16px; font-size: 10px; padding: 0 5px; }
+.pal-card-desc {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-dim);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.pal-card-hint { margin-top: auto; padding-top: 4px; font-size: 11px; color: var(--text-faint); }
+
+/* ---------------------------------------------- drag image & delete dialog -------------------------------- */
+
+.pal-drag-image {
+  position: fixed;
+  left: -2000px;
+  top: -2000px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: #000;
+  --sym-paper: #ffffff;
+  pointer-events: none;
+}
+.pal-drag-image .sym-thumb { color: #000; }
+
+.pal-del-head { align-items: center; gap: 12px; }
+.pal-del-thumb { display: grid; place-items: center; width: 56px; height: 56px; flex: none; box-shadow: inset 0 0 0 1px var(--border); }
+.pal-del-thumb .sym-thumb { color: var(--ink); }
+.pal-del-warn {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--warn-weak);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.pal-del-warn > span:first-child { display: flex; color: var(--warn); padding-top: 1px; }
+
+@keyframes pal-flash {
+  0%, 40% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}

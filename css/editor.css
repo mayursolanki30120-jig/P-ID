@@ -1,0 +1,261 @@
+/* P&ID Designer — editor.css
+ * Drawing canvas: svg#canvas, sheet grid, selection overlay (outlines, handles, port markers, marquee, guides),
+ * place / drop ghost, inline text / tag / instrument editors and the find bar.
+ *
+ * Overlay geometry is drawn on the paper, which stays white in both themes, so overlay colours are fixed,
+ * high-contrast hues that read on white. Floating HTML controls (instrument popover, find bar) use the UI tokens of
+ * base.css so they follow the theme.
+ */
+
+:root {
+  --ed-accent: var(--selection, #2563eb);
+  --ed-accent-fill: rgba(37, 99, 235, 0.08);
+  --ed-ok: #16a34a;               /* port hover / crossing marquee / magnet */
+  --ed-ok-fill: rgba(22, 163, 74, 0.08);
+  --ed-guide: #db2777;            /* smart alignment guides */
+  --ed-locked: #8a92a0;
+  --ed-find: #d97706;
+  --ed-knob: #ffffff;
+  --ed-grid-minor: rgba(37, 99, 235, 0.065);
+  --ed-grid-major: rgba(37, 99, 235, 0.15);
+}
+:root[data-theme="dark"] {
+  --ed-accent: #2563eb;           /* the paper stays white: keep the light-theme blue for contrast */
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --ed-accent: #2563eb; }
+}
+
+/* ---------------------------------------------------------------- canvas */
+#canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--canvas-bg);
+  outline: none;
+  touch-action: none;             /* pointer events handle pan / pinch themselves */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-weak); }
+#canvas text { user-select: none; -webkit-user-select: none; }
+body.pid-dragging, body.pid-dragging * { user-select: none !important; -webkit-user-select: none !important; }
+
+/* drop zone for palette tiles dragged onto the sheet */
+#canvas-wrap.drop-target::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: var(--accent-weak);
+  opacity: 0.35;
+  z-index: 1;
+}
+
+/* fallback paper (only while sheet.js is missing) */
+.paper-fallback {
+  fill: var(--paper, #fff);
+  stroke: rgba(0, 0, 0, 0.18);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.22));
+}
+
+/* ---------------------------------------------------------------- grid (own layer, never exported) */
+#layer-grid { pointer-events: none; }
+#layer-grid .grid-minor { stroke: var(--ed-grid-minor); }
+#layer-grid .grid-major { stroke: var(--ed-grid-major); }
+
+/* ---------------------------------------------------------------- items */
+#layer-items .item { cursor: inherit; }
+.tool-select #layer-items .item { cursor: default; }
+.tool-select:not(.gesturing) #layer-items .item.selected { cursor: move; }
+.tool-select #layer-items .item.selected [data-role="label"] { cursor: move; }
+.tool-text #layer-items .item-text { cursor: text; }
+/* item being edited inline: the HTML editor takes its place */
+#layer-items .item.editing { opacity: 0; }
+#layer-items .item.editing-label [data-role="label"],
+#layer-items .item.editing-label .label { visibility: hidden; }
+
+/* ---------------------------------------------------------------- overlay */
+/* pointer-events is inherited: the overlay ignores the pointer except where a rule (here or in pipes.css) opts in */
+#layer-overlay { pointer-events: none; }
+/* only handles and port markers are interactive */
+#layer-overlay .ov-handles .handle,
+#layer-overlay .ov-ports .port-marker,
+#layer-overlay .ov-ports .port-marker * { pointer-events: all; }
+.gesturing #layer-overlay .ov-ports .port-marker,
+.gesturing #layer-overlay .ov-ports .port-marker * { pointer-events: none; }
+
+/* hover highlight */
+.hover-box { stroke: var(--ed-accent); stroke-opacity: 0.55; fill: none; }
+.hover-path { stroke: var(--ed-accent); stroke-opacity: 0.16; fill: none; }
+
+/* selection outline: accent dashed box / halo along lines */
+.sel-box { stroke: var(--ed-accent); fill: none; }
+.sel-path { stroke: var(--ed-accent); stroke-opacity: 0.24; fill: none; }
+.sel-box.locked { stroke: var(--ed-locked); }
+.sel-path.locked { stroke: var(--ed-locked); stroke-opacity: 0.3; }
+.sel-label { stroke: var(--ed-accent); stroke-opacity: 0.6; fill: none; }
+
+.lock-badge-bg { fill: var(--ed-locked); }
+.lock-badge-fg { fill: #ffffff; }
+.lock-badge-stroke { stroke: #ffffff; stroke-width: 2; stroke-linecap: round; }
+
+/* scale / resize handles: white knob, accent stroke; constant screen size (sized by the editor) */
+.handle {
+  fill: var(--ed-knob);
+  stroke: var(--ed-accent);
+  transition: fill var(--t-fast, 0.12s) ease;
+}
+.handle:hover { fill: var(--ed-accent); }
+.handle.corner-nw, .handle.corner-se { cursor: nwse-resize; }
+.handle.corner-ne, .handle.corner-sw { cursor: nesw-resize; }
+.handle.vertex, .handle.endpoint { cursor: move; }
+.handle.endpoint { rx: 50%; }
+.gesturing .handle { transition: none; }
+
+/* port markers (hovered / selected component in the select tool) */
+.port-marker { cursor: crosshair; }
+.port-marker .port-hit { fill: transparent; stroke: none; }
+.port-marker .port-dot {
+  fill: var(--ed-knob);
+  stroke: var(--ed-accent);
+  transition: fill var(--t-fast, 0.12s) ease, stroke var(--t-fast, 0.12s) ease, r var(--t-fast, 0.12s) ease;
+}
+.port-marker.connected .port-dot { fill: var(--ed-accent); stroke: var(--ed-knob); }
+.port-marker:hover .port-dot,
+.port-marker.hot .port-dot { fill: var(--ed-ok); stroke: var(--ed-knob); }
+
+/* marquee: left-to-right = window (solid, accent), right-to-left = crossing (dashed, green) */
+.marquee { stroke: var(--ed-accent); fill: var(--ed-accent-fill); }
+.marquee-crossing { stroke: var(--ed-ok); fill: var(--ed-ok-fill); }
+
+/* smart guides and the port magnet */
+.guide { stroke: var(--ed-guide); fill: none; }
+.magnet { stroke: var(--ed-ok); fill: rgba(22, 163, 74, 0.18); }
+
+/* place / drop ghost */
+.ghost-wrap { opacity: 0.6; }
+.ghost-wrap .ghost .hit { display: none; }
+.ghost.ghost-shape { opacity: 0.7; }
+.ghost .label { opacity: 0.85; }
+.inline-target { stroke: var(--ed-accent); stroke-opacity: 0.28; }
+
+/* find matches */
+.find-mark { stroke: var(--ed-find); fill: rgba(217, 119, 6, 0.08); }
+.find-mark.current { stroke: var(--ed-accent); fill: var(--ed-accent-fill); }
+
+/* ---------------------------------------------------------------- inline editors (#canvas-html-overlay) */
+.pid-inline { position: absolute; z-index: 4; box-sizing: border-box; }
+
+/* multi-line text editor: WYSIWYG over the paper (font, size and colour are set inline by the editor) */
+.pid-text-editor {
+  margin: 0;
+  padding: 0 2px;
+  border: none;
+  border-radius: 2px;
+  outline: 1.5px solid var(--ed-accent);
+  outline-offset: 2px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12);
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  caret-color: var(--ed-accent);
+  color-scheme: light;
+}
+.pid-text-editor::selection { background: rgba(37, 99, 235, 0.25); }
+.pid-shape-label-editor { padding: 1px 4px; }
+
+/* single-line tag / line number editor */
+.pid-tag-editor {
+  margin: 0;
+  padding: 0 6px;
+  border: 1.5px solid var(--ed-accent);
+  border-radius: 4px;
+  background: #ffffff;
+  color: #000000;
+  box-shadow: 0 2px 8px rgba(16, 24, 40, 0.18), 0 0 0 3px rgba(37, 99, 235, 0.14);
+  outline: none;
+  caret-color: var(--ed-accent);
+  color-scheme: light;
+}
+.pid-tag-editor::placeholder { color: #9aa1ad; }
+
+/* instrument tag popover: function letters + loop number */
+.pid-inst-editor {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg, 10px);
+  box-shadow: var(--shadow-2);
+  font: 12px/1.3 var(--font);
+}
+.pid-inst-field { display: flex; flex-direction: column; gap: 3px; }
+.pid-inst-field > span {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.pid-inst-field:first-child .input { width: 70px; text-transform: uppercase; }
+.pid-inst-field:last-child .input { width: 76px; }
+.pid-inst-dash { padding-bottom: 4px; color: var(--text-faint); }
+
+/* find bar (Ctrl+F) */
+.pid-findbar {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 4px 4px 8px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg, 10px);
+  box-shadow: var(--shadow-2);
+  animation: pid-findbar-in var(--t-med, 0.18s) var(--ease, ease);
+}
+.pid-findbar .input { width: 210px; margin: 0 4px 0 2px; }
+.pid-find-icon { display: inline-flex; color: var(--text-faint); }
+.pid-find-count {
+  min-width: 64px;
+  padding: 0 4px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pid-findbar.no-match .input { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-weak); }
+.pid-findbar.no-match .pid-find-count { color: var(--danger); }
+@keyframes pid-findbar-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (max-width: 640px) {
+  .pid-findbar { left: 12px; right: 12px; }
+  .pid-findbar .input { flex: 1; width: auto; min-width: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pid-findbar { animation: none; }
+  .handle, .port-marker .port-dot { transition: none; }
+}
+
+/* never print the editing chrome */
+@media print {
+  #layer-grid, #layer-overlay, #canvas-html-overlay { display: none !important; }
+}

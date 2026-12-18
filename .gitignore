@@ -1,0 +1,22 @@
+# Personal / machine-specific — never publish
+finish-malware-cleanup.ps1
+*.ps1
+.claude/
+
+# Reference images (source and license unknown)
+reference/
+
+# Secrets, should any ever appear
+.env
+.env.*
+*.key
+*.pem
+secrets.*
+
+# OS / editor clutter
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+*.log
