@@ -308,6 +308,54 @@
 
   function bboxOf(doc, it) { return safe(() => PID.Model.itemBBox(it, doc), null); }
 
+  /** Control-valve bypasses the layout engine cannot express: a kept valve whose two process lines both tee into other
+   *  lines, next to a control valve. apply() removes the old loop and draws the bypass again round the re-laid valve
+   *  (the Check's own bypass fix), keeping the bypass valve's tag and data. -> [{valve, tag, props, symbol, cv}] */
+  function bypassGroups(doc, keptIds) {
+    const out = [];
+    const cvs = doc.components().filter(c => { const ps = (defOf(doc, c).ports || []).map(p => p.id); return ps.includes('sig') && ps.includes('in') && ps.includes('out'); });
+    if (!cvs.length) return out;
+    for (const id of keptIds || []) {
+      const v = doc.get(id);
+      if (!v || v.type !== 'component' || isInst(doc, v) || isEquip(doc, v)) continue;
+      const proc = attached(doc, v.id).filter(a => isProc(a.pipe));
+      if (proc.length !== 2) continue;
+      const tees = proc.every(a => { const far = a.end === 'from' ? a.pipe.to : a.pipe.from; return far && far.port === 'tee'; });
+      if (!tees) continue;
+      let best = null, bd = Infinity;
+      for (const c of cvs) { const d = Math.hypot(c.x - v.x, c.y - v.y); if (d < bd) { bd = d; best = c; } }
+      if (!best || bd > 200) continue;
+      out.push({ valve: v.id, tag: v.tag || '', props: clone(v.props || {}), symbol: v.symbol, cv: best.id });
+    }
+    return out;
+  }
+
+  /** Inside apply (no commit): draw each recorded bypass again. Returns the tags that could not be redrawn. */
+  function redrawBypasses(doc, groups) {
+    const failed = [];
+    const rule = PID.Lint && (PID.Lint.RULES || []).find(r => r.id === 'cv.bypass');
+    if (!rule || !rule.fix || !groups || !groups.length) return failed;
+    for (const g of groups) {
+      if (!doc.get(g.cv) || !doc.get(g.valve)) continue;
+      const pipes = attached(doc, g.valve).map(a => a.pipe.id);
+      const snap = doc.toJSON();
+      doc.remove([g.valve].concat(pipes));
+      const before = new Set(doc.components().map(c => c.id));
+      const iss = safe(() => PID.Lint.run(doc, { rules: ['cv.bypass'] }), []).find(i => i.fixable && (i.items || [])[0] === g.cv);
+      const ok = iss ? safe(() => rule.fix(doc, iss), false) : false;
+      const fresh = doc.components().filter(c => !before.has(c.id) && /globe/.test(c.symbol));
+      if (!ok || !fresh.length) {
+        // no room for a clean bypass: keep the old one rather than lose the valve
+        doc.load(PID.clone(snap), 'undo');
+        doc.dirty = true;   // still part of the tidy step: commit below
+        failed.push(g.tag || g.valve);
+        continue;
+      }
+      doc.update(fresh[0].id, { tag: g.tag || fresh[0].tag, props: Object.assign({}, fresh[0].props, g.props) });
+    }
+    return failed;
+  }
+
   function plan(doc, opts = {}) {
     doc = doc || appDoc();
     const res = { ok: false, errors: [], warnings: [], stats: {} };
@@ -414,6 +462,7 @@
     res.removeIds = Array.from(removeIds).filter(id => doc.get(id) && !(doc.get(id).type === 'block' || doc.get(id).type === 'text' || doc.get(id).type === 'shape'));
     res.moves = moves;
     res.kept = keptComps.map(c => c.id);
+    res.bypasses = bypassGroups(doc, res.kept);
     res.attachments = X.attachments;
     const sh = lay.sheet || {};
     res.sheet = {};
@@ -588,6 +637,7 @@
     const clear = doc.pipes().filter(p => tmp.has(p.lineNo)).map(p => ({ id: p.id, patch: { lineNo: inh.get(p.lineNo) || '', showLabel: false } }));
     if (clear.length) doc.updateMany(clear);
     const live = doc === appDoc() && PID.Pipes && PID.Pipes.followComponents;
+    let bypassKept = [];
     // kept items (relief valves on nozzles, flags, odd items) moved with their equipment: their lines follow,
     // and anything that now sits on a symbol moves to a clear spot (smart placement)
     if (live && (P.kept.length || restored.length)) safe(() => PID.Pipes.followComponents(Array.from(new Set(P.kept.concat(restored)))));
@@ -611,12 +661,14 @@
           if (mv && !defOf(doc, mv).equipment) safe(() => orule.fix(doc, is), false);
         }
       }
+      // control-valve bypasses the layout could not express are drawn again round the re-laid valves
+      if (P.bypasses && P.bypasses.length) bypassKept = safe(() => redrawBypasses(doc, P.bypasses), []);
     }
     if (opts.dryRun) return { ok: true, ids: [] };
     doc.commit(opts.label || 'Tidy up layout');
     const ids = doc.items.filter(i => !before.has(i.id)).map(i => i.id);
     safe(() => { if (PID.Editor && PID.Editor.zoomFit) PID.Editor.zoomFit(); });
-    return { ok: true, ids };
+    return { ok: true, ids, bypassKept };
   }
 
   /** The exact result of a plan (with the clean-up passes that need the live drawing) without changing anything:
