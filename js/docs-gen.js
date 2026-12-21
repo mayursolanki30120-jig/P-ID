@@ -500,6 +500,15 @@
     if (run) for (const e of [run.start, run.end]) if (e && e.comp) ids.push(e.comp.it.id);
     if (!ids.length && pipe) for (const e of [pipe.from, pipe.to]) if (e && e.item) ids.push(e.item);
     let P = null, Pt = '', T = null, Tt = '';
+    // the line's own design conditions (Properties ▸ Piping class) win over the equipment at its ends
+    const own = (run && run.pieces ? run.pieces.map(id => ctx.byId.get(id)) : [pipe]).filter(Boolean);
+    for (const p of own) {
+      const pr = p.props || {};
+      const pn = numIn(pr.designP), tn = numIn(pr.designT);
+      if (pn !== null && (P === null || pn > P)) { P = pn; Pt = `${pn} barg`; }
+      if (tn !== null && (T === null || tn > T)) { T = tn; Tt = `${tn} °C`; }
+    }
+    if (P !== null || T !== null) return { P, Pt, T, Tt };
     for (const id of ids) {
       const it = ctx.byId.get(id);
       if (!it || it.type !== 'component' || !ctx.def(it).equipment) continue;

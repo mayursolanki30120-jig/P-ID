@@ -1414,6 +1414,7 @@ Fluid properties: built-in library of ${C.FLUIDS.length} fluids, typical handboo
       cmd('proc.report', 'Calculation report…', 'printer'),
       '-',
       cmd('proc.fluids', 'Fluid library…', 'droplet'),
+      PID.Commands && PID.Commands.get && PID.Commands.get('proc.specs') ? cmd('proc.specs', 'Piping classes…', 'layers') : null,
       cmd('proc.units', 'US units'),
       cmd('proc.settings', 'Process settings…', 'settings'),
     ];

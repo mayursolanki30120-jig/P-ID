@@ -702,6 +702,24 @@ blue; type your own value to override. A line piece can be numbered as a **strea
 - **Hydraulic overlay** (`Alt+Shift+V`, gauge button in the Calc tab): every line is coloured by its velocity status —
   green within limits, blue low, amber high pressure drop, red too fast, grey no size / data — with velocity labels.
 
+### Piping classes
+
+A line's **Spec** field holds its piping class code (for example `A1`). **Process ▸ Piping classes…** lists the
+project's classes: rating, material, corrosion allowance, schedule, end connections, temperature range, the
+pressure–temperature limits and a valve code per valve type.
+
+- **Starter classes** — A1 carbon steel 150#, B1 carbon steel 300#, S1 / S3 stainless 316 150# / 300#, P1 PVC-U PN10 and
+  H1 hygienic tube — can be added in one click, or by picking the code in a line's Spec field. They are **typical
+  examples with rounded limits**, marked *example*: replace them with your company's piping classes before relying on
+  the results. **Import… / Export…** read and write the classes as `.json`, so one file can serve every project.
+- Select a line: the **Piping class** section takes its **design pressure**, **design temperature** and **minimum design
+  temperature**, and says at once whether they are within the class limits. The line list uses these values (and the
+  hydrotest pressure, 1.5 × design) in place of the equipment's.
+- Select a valve: the section shows its class and **valve code** (for example `GA-A1` for a gate valve in A1).
+- **Check** (`Alt+K`) adds four rules: *design conditions above class rating* (error), *spec break not shown* (two
+  classes meet at a valve, fitting or branch without a Spec Break symbol), *piping class not defined* (with a one-click
+  fix when a starter class has that code) and *valve type not in piping class*.
+
 ### Calculations
 
 Select an item; the Calc tab shows its inputs (empty fields use the value in grey, taken from the connected lines and

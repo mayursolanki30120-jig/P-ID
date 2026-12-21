@@ -74,7 +74,7 @@ const PRECACHE = [
   'js/sheets.js',
   'js/procdata-lib.js',
   'js/procdata.js',
-  'js/procdata-ui.js',
+  'js/procdata-ui.js', 'js/specs-lib.js', 'js/specs.js',
   'js/sheets-tools.js',
   'js/docs-gen.js',
   'js/docs-xlsx.js',

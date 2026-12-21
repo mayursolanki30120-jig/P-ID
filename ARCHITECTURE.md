@@ -1118,3 +1118,18 @@ Only over http(s): adds the manifest link and registers `sw.js` (network first, 
 install). The manifest's `file_handlers` let the installed app open `.pid.json` files through `PID.FileLink.openHandle`.
 On `file://` it does nothing.
 
+## 18. Piping classes (`js/specs-lib.js`, `js/specs.js`)
+
+- `PID.SpecLib` is pure logic with no DOM: `STARTERS`, `normalizeClass`, `normalizeSettings`, `allowable(cls, T)`
+  (linear interpolation in the P–T table, null outside it), `checkDesign(cls, {P, T, Tmin})`, `valveType(symbolId)`,
+  `valveCode`, `summary`. Units are barg, °C and mm. Unit tests: `tests/unit/specs-lib.test.mjs`.
+- `PID.Specs` holds the project's classes in `doc.settings.specs = {v: 1, classes}`. Lines keep the class code in
+  `props.spec` (unchanged, so the line-number builder, DEXPI and the line list keep working) and design conditions in
+  `props.designP / designT / designTmin` (SI; the panel converts for US units). Picking a starter code copies the class
+  into the project (`adopt`), so a drawing never changes when the starter list does.
+- Check rules `spec.unknown`, `spec.rating`, `spec.break`, `spec.valve` are pushed into `PID.Lint.RULES` at init (like
+  ProcData's rules). `spec.unknown` has a fix (`adopt`).
+- Properties calls `PID.Specs.propsSection(d, item, {section, row, numberInput, bind, act})` for lines and valves.
+  The line-list generator (`designOfEnds` in docs-gen.js) prefers the line's own design values over the equipment's.
+- Browser tests: `tests/e2e/specs.spec.mjs`.
+

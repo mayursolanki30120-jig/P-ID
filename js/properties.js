@@ -1405,6 +1405,7 @@
       if (sl) parts.push(sl);
     }
     /* process data summary (js/procdata-ui.js) */
+    if (PID.Specs && PID.Specs.propsSection) { const ss = guard(() => PID.Specs.propsSection(d, cur(), { section, row, numberInput, bind, act }), 'piping class'); if (ss) parts.push(ss); } // js/specs.js
     if (PID.ProcUI && PID.ProcUI.propsSection) { const ps = guard(() => PID.ProcUI.propsSection(d, cur(), { section }), 'process data'); if (ps) parts.push(ps); }
 
     /* connections */
@@ -1590,11 +1591,17 @@
       key: 'lineNo.build', cls: 'pp-build', title: 'Build the line number from sequence, size, spec and insulation…',
     });
     const propIn = (k, label, ph) => row(label, textInput({ key: `prop:${k}`, label: `Edit ${label.toLowerCase()}`, aria: label, placeholder: ph, get: () => (cur().props || {})[k], set: v => updProps({ [k]: v }) }));
+    const specIn = () => {
+      const r = propIn('spec', 'Spec', 'class, e.g. A1');
+      const inp = r.querySelector('input');
+      if (inp && PID.Specs) { inp.setAttribute('list', PID.Specs.datalistId()); inp.addEventListener('focus', () => PID.Specs.datalistId()); }
+      return r;
+    };
     parts.push(section('line', 'Line', [
       row('Line type', lineTypeSelect({ key: 'lineType', label: 'Change line type', get: () => cur().lineType, set: t => upd({ lineType: t }) })),
       row('Line no.', [lineNo, build]),
       propIn('size', 'Size', 'e.g. 100 or 4"'),
-      propIn('spec', 'Spec', 'e.g. PE / A1A'),
+      specIn(),
       propIn('fluid', 'Fluid', 'e.g. Solvent'),
       propIn('insulation', 'Insulation', 'e.g. N, H, P'),
     ]));
@@ -1656,6 +1663,7 @@
     };
     const length = el('span', { class: 'pp-value mono' });
     bind({ sync() { const p = cur(); length.textContent = `${PID.fmt(PID.Geom.polylineLength(p.points || []) / MM, 1)} mm · ${Math.max(0, (p.points || []).length - 1)} segment${(p.points || []).length === 2 ? '' : 's'}`; } }).sync();
+    if (PID.Specs && PID.Specs.propsSection) { const ss = guard(() => PID.Specs.propsSection(d, cur(), { section, row, numberInput, bind, act }), 'piping class'); if (ss) parts.push(ss); } // js/specs.js
     if (PID.ProcUI && PID.ProcUI.propsSection) { const ps = guard(() => PID.ProcUI.propsSection(d, cur(), { section }), 'process data'); if (ps) parts.push(ps); } // js/procdata-ui.js
     parts.push(section('route', 'Route', [
       row('From', endLinkBox('from')),
