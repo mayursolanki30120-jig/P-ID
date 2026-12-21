@@ -783,6 +783,7 @@
                 const stamp = new Date().toISOString().slice(0, 10);
                 const name = `pid-designer-backup-${stamp}.zip`;
                 UI.download(name, r.blob, 'application/zip');
+                PID.bus.emit('backup:done', { file: name, projects: r.manifest.projects.length, size: r.blob.size });
                 toast(`Backup ready: ${plural(r.manifest.projects.length, 'project')} · ${fmtBytes(r.blob.size)}`, 'success', { timeout: 4500 });
                 resolve(true);
               } catch (e) {

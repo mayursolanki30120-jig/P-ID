@@ -20,3 +20,8 @@ desktop.ini
 .vscode/
 .idea/
 *.log
+
+# Test tooling
+node_modules/
+test-results/
+playwright-report/

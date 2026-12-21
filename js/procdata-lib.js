@@ -124,8 +124,14 @@
     if (!s) return null;
     const exact = FLUIDS.find(f => f.id === s.toLowerCase() || f.name.toLowerCase() === s.toLowerCase());
     if (exact) return exact;
-    // longer / more specific patterns are listed before the generic ones
-    for (const f of FLUIDS) if (f.re && f.re.test(s)) return f;
+    // the most specific (longest) match wins: 'cooling water' beats 'water', 'glycol water' beats 'glycol';
+    // on a tie the fluid listed first wins
+    let best = null, bestLen = 0;
+    for (const f of FLUIDS) {
+      const m = f.re && f.re.exec(s);
+      if (m && m[0].length > bestLen) { best = f; bestLen = m[0].length; }
+    }
+    if (best) return best;
     for (const f of FLUIDS) if (f.fb && f.fb.test(s)) return f;
     return null;
   }

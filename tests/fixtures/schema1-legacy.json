@@ -1,0 +1,16 @@
+{
+  "_comment": "A schema-1 drawing as saved before multi-sheet, process data, documents and revision clouds existed. Some fields are missing or stored as strings on purpose.",
+  "schema": 1,
+  "sheet": { "size": "A3", "titleBlock": { "project": "Legacy test", "drawingNo": "PID-900" }, "notes": "NOTE ONE\nNOTE TWO" },
+  "settings": { "gridSize": "10", "lineJumps": false },
+  "items": [
+    { "id": "c1", "type": "component", "symbol": "vessel.vertical", "x": 200, "y": 200, "tag": "V-101" },
+    { "id": "c2", "type": "component", "symbol": "pump.centrifugal", "x": "400", "y": 400, "tag": "P-101" },
+    { "id": "c3", "type": "component", "symbol": "inst.field", "x": 300, "y": 100, "props": { "fn": "LIC", "loop": "101" } },
+    { "id": "p1", "type": "pipe", "points": [[220, 300], [400, 300], [400, 400]], "from": { "item": "c1", "port": "s" }, "to": { "item": "c2", "port": "in" }, "lineNo": "50-P-101-A1" },
+    { "id": "p2", "type": "pipe", "points": [{ "x": 0, "y": 0 }, { "x": 10, "y": 0 }], "to": { "item": "gone", "port": "in" } },
+    { "id": "p3", "type": "pipe", "points": [[0, 0]] },
+    { "id": "c1", "type": "text", "x": 10, "y": 10, "text": "duplicate id" },
+    { "type": "unknown-thing" }
+  ]
+}

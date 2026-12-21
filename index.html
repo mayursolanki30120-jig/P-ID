@@ -4,21 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
+  <!-- Content-Security-Policy: scripts only from the app's own files, no plug-ins, and the only network destination is
+       the optional Claude API (js/ai/claude.js). Inline styles stay allowed (the UI sets style attributes). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; font-src 'self' file: data:; media-src 'self' file: data: blob:; connect-src 'self' https://api.anthropic.com data: blob:; frame-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="description" content="P&amp;ID Designer — offline Piping &amp; Instrumentation Diagram editor">
   <title>P&amp;ID Designer</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Cpath d='M3 16h5M24 16h5' stroke='%23fff' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M8 9.5v13L16 16zM24 9.5v13L16 16z' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linejoin='round'/%3E%3Cpath d='M16 16V6.5' stroke='%23fff' stroke-width='2.2'/%3E%3Ccircle cx='16' cy='5.5' r='2.6' fill='%23fff'/%3E%3C/svg%3E">
 
   <!-- Apply the saved (or system) theme before the first paint so the app never flashes the wrong colours. -->
-  <script>
-    (function () {
-      var t = null;
-      try { t = localStorage.getItem('pid.theme'); } catch (e) { /* storage unavailable */ }
-      if (t !== 'light' && t !== 'dark') {
-        t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-      }
-      document.documentElement.setAttribute('data-theme', t);
-    })();
-  </script>
+  <script src="js/boot-theme.js"></script>
 
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/editor.css">
@@ -171,22 +165,15 @@
   <script src="js/exchange.js"></script>
   <script src="js/diff.js"></script>
   <script src="js/walk3d.js"></script>
+  <script src="js/filelink.js"></script>
+  <script src="js/health.js"></script>
+  <script src="js/pwa.js"></script>
   <script src="js/ai/templates.js"></script>
   <script src="js/ai/explain.js"></script>
   <script src="js/ai/vision.js"></script>
   <script src="js/ai/voice.js"></script>
   <script src="js/command-palette.js"></script>
   <script src="js/app.js"></script>
-  <script>
-    // Watchdog: if app.js never finishes booting (missing or broken file), say so instead of spinning forever.
-    setTimeout(function () {
-      if (window.PID && PID.App && (PID.App.ready || PID.App.failed)) return;
-      var s = document.getElementById('splash');
-      if (!s) return;
-      s.classList.add('slow');
-      var m = s.querySelector('.splash-msg');
-      if (m) m.textContent = 'This is taking longer than expected. If nothing happens, reload the page or check the browser console.';
-    }, 15000);
-  </script>
+  <script src="js/boot-watchdog.js"></script>
 </body>
 </html>

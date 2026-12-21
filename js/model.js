@@ -9,7 +9,14 @@
 (function (PID) {
   'use strict';
 
+  /** Current drawing schema. Raising it means adding MIGRATIONS[SCHEMA - 1] (see below) and a fixture in tests/. */
   const SCHEMA = 1;
+  /**
+   * Numbered upgrade chain: MIGRATIONS[n](json) turns a schema-n document (plain JSON, already cloned) into schema n + 1
+   * in place. migrate() runs every step from the document's schema up to SCHEMA, then normalises the result.
+   * Feature modules that only add optional data keep using Model.migrateHooks instead (they need no schema bump).
+   */
+  const MIGRATIONS = {};
   const ITEM_TYPES = ['component', 'pipe', 'text', 'shape', 'block'];
   const ID_PREFIX = { component: 'c', pipe: 'p', text: 't', shape: 's', block: 'b' };
   const ARROWS = ['none', 'start', 'end', 'both', 'mid'];
@@ -129,6 +136,9 @@
       }, PID.clone(overrides) || {});
     },
 
+    SCHEMA,
+    MIGRATIONS,
+    schemaOf,
     defaultDoc,
     defaultSheet,
     defaultSettings,
@@ -218,6 +228,11 @@
     src = isObj(src) ? PID.clone(src) : {};
     // a wrapped project/version record { doc: {...} }
     if (!Array.isArray(src.items) && isObj(src.doc) && Array.isArray(src.doc.items)) src = src.doc;
+    const from = schemaOf(src);
+    for (let v = from; v < SCHEMA; v++) {
+      if (typeof MIGRATIONS[v] !== 'function') throw new Error(`[PID.Model] no migration from schema ${v} to ${v + 1}`);
+      MIGRATIONS[v](src);
+    }
     const base = defaultDoc();
     const out = {
       schema: SCHEMA,
@@ -229,6 +244,8 @@
     };
     // keep unknown top-level keys (forward compatibility)
     for (const k in src) if (!(k in out)) out[k] = src[k];
+    // a drawing from a newer version of the app: open it as well as we can, and remember that it was newer
+    if (from > SCHEMA) out.meta.newerSchema = from; else delete out.meta.newerSchema;
 
     const sh = out.sheet;
     sh.titleBlock = Object.assign(defaultSheet().titleBlock, isObj(src.sheet && src.sheet.titleBlock) ? src.sheet.titleBlock : {});
@@ -271,6 +288,12 @@
     // feature modules normalise their own data (e.g. js/procdata.js: pipe/component props.proc)
     for (const hook of Model.migrateHooks || []) { try { hook(out); } catch (e) { console.error('[PID.Model] migrate hook', e); } }
     return out;
+  }
+
+  /** Schema number a document JSON claims (documents without one are schema 1). */
+  function schemaOf(json) {
+    const n = isObj(json) ? Math.floor(num(json.schema, 1)) : 1;
+    return n >= 1 ? n : 1;
   }
 
   /** Multi-sheet projects (js/sheets.js): doc.data.sheets = {v, active, list:[{id, name, sheet, items}]}. The active

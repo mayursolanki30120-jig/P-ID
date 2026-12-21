@@ -225,6 +225,8 @@
     ['Version diff', 'Diff', 'Preparing version compare…'],  // js/diff.js: compare overlay, revision clouds
     ['3D walkthrough', 'Walk3D', 'Preparing the 3D walkthrough…'],  // js/walk3d.js: walk, measure, clash check, plot plan
     ['AI tools', 'AIPlus', 'Preparing templates, voice and image input…'],  // js/ai/templates|explain|vision|voice.js
+    ['Save to file', 'FileLink', 'Reconnecting linked files…'],  // js/filelink.js: File ▸ Save to file / Open file
+    ['Storage health', 'Health', 'Checking storage…'],  // js/health.js: persistent storage, full-storage warning, backup reminder
   ];
 
   async function boot() {
@@ -498,6 +500,12 @@
         cmd('file.duplicate', 'Duplicate', 'duplicate'),
         '-',
         cmd('file.saveVersion', 'Save version…', 'save'),
+        ...(C.has('file.saveToFile') ? [  // js/filelink.js
+          cmd('file.saveToFile', 'Save to file…', 'save'),
+          cmd('file.openFile', 'Open file…', 'folder-open'),
+          ...(PID.FileLink && PID.FileLink.status().state === 'paused' ? [cmd('file.reconnectFile', 'Reconnect to saved file', 'refresh')] : []),
+          ...(PID.FileLink && PID.FileLink.status().projectId ? [cmd('file.unlinkFile', 'Stop saving to file', 'unlink')] : []),
+        ] : []),
         cmd('history.issueRevision', 'Issue revision…', 'git-branch'),
         ...(PID.Diff && PID.Diff.menuItems ? [sub('Compare & revision clouds', 'diff', PID.Diff.menuItems(cmd))] : []),  // js/diff.js
         '-',
@@ -610,6 +618,7 @@
         ...(C.has('help.commandPalette') ? [cmd('help.commandPalette', 'Command palette…', 'search')] : []),  // js/command-palette.js
         cmd('help.shortcuts', 'Keyboard shortcuts', 'keyboard'),
         cmd('help.quickstart', 'Quick start', 'book'),
+        ...(C.has('help.storage') ? [cmd('help.storage', 'Storage and backup status…', 'archive')] : []),  // js/health.js
         '-',
         cmd('help.about', 'About P&ID Designer', 'info'),
       ],

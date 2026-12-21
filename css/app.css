@@ -642,3 +642,9 @@ th.sorted .rpt-arrow { opacity: 1; }
 @media print {
   #splash, #zoom-controls { display: none !important; }
 }
+
+/* Storage and backup status (js/health.js) */
+.health-table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+.health-table th { text-align: left; font-weight: 600; color: var(--text-dim); padding: 6px 12px 6px 0; vertical-align: top; white-space: nowrap; width: 1%; }
+.health-table td { padding: 6px 0; }
+.health-table tr + tr th, .health-table tr + tr td { border-top: 1px solid var(--border); }

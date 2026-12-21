@@ -36,13 +36,17 @@
   const API_VERSION = '2023-06-01';
   const STORE_KEY = 'pid.ai';
   const DEFAULT_MODEL = 'claude-sonnet-5-5';
+  // The one list of models the app offers (every AI feature uses settings().model). When Anthropic releases a model,
+  // update it here and the price table in README §8; tests/unit/claude-models.test.mjs checks the list is consistent.
+  // All of them must accept tool_choice 'auto' with no temperature / top_p / top_k (Fable rejects forced tool use).
   const MODELS = [
     { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', note: 'Balanced speed and quality (default)' },
-    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', note: 'Most capable, slower' },
+    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', note: 'Very capable, slower' },
+    { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', note: 'Most capable, for large or difficult drawings; highest price' },
     { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', note: 'Fastest and cheapest' },
   ];
-  // models that accept the server-side refusal fallback (beta)
-  const FALLBACK_MODELS = { 'claude-sonnet-5-5': true, 'claude-opus-5-5': true };
+  // models that accept the server-side refusal fallback (beta); Haiku supports only client-side fallback
+  const FALLBACK_MODELS = { 'claude-sonnet-5-5': true, 'claude-opus-5-5': true, 'claude-fable-5-2': true };
   const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
   const MAX_TOKENS = 16000;
   const MAX_HISTORY = 16;           // turns of chat history sent with a request

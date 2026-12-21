@@ -1008,14 +1008,16 @@ carry `attach`, `vision`, `explain` (ignored by older code).
 CSS: `base, editor, pipes, palette, properties, history, designer, app, view3d, chat, lint, quality, sim, sheets,
 procdata, docs, exchange, aiplus, diff, walk3d, integ`.
 
-JS: `core, model, render, symbols/*, sheet, store, history, projects, editor, pipes, palette, properties, designer,
+JS: `boot-theme` (in `<head>`), `core, model, render, symbols/*, sheet, store, history, projects, editor, pipes, palette, properties, designer,
 export, sample, vendor/three.min, view3d, ai/autodraw, ai/rules, ai/claude, ai/edit, ai/review, chat, lint, quality,
 tidy, sim-model, sim, sheets, procdata-lib, procdata, procdata-ui, sheets-tools, docs-gen, docs-xlsx, docs,
-exchange-dexpi, exchange-dxf, exchange-3d, exchange-underlay, exchange, diff, walk3d, ai/templates, ai/explain,
-ai/vision, ai/voice, command-palette, app`.
+exchange-dexpi, exchange-dxf, exchange-3d, exchange-underlay, exchange, diff, walk3d, filelink, health, pwa, ai/templates,
+ai/explain, ai/vision, ai/voice, command-palette, app, boot-watchdog`. index.html has no inline scripts (the
+Content-Security-Policy meta allows scripts only from the app's own files); every new script must also be added to
+`PRECACHE` in `sw.js` (tests/unit/pwa.test.mjs fails otherwise).
 
 `app.js MODULES` init order: Editor, Pipes, History, Projects, Palette, Properties, Designer, Export, View3D, Chat, Lint,
-AIReview, Sim, Sheets, ProcData, Docs, Exchange, Diff, Walk3D, AIPlus. A module that fails to initialise is reported in
+AIReview, Sim, Sheets, ProcData, Docs, Exchange, Diff, Walk3D, AIPlus, FileLink, Health. A module that fails to initialise is reported in
 a toast and listed in `PID.App.failures`; a missing one in `PID.App.missing`; the rest of the app keeps working.
 
 ### 16.2 Menus, toolbar, right panel
@@ -1079,3 +1081,40 @@ shortcut conflicts; menus fit the window; chat → Check fixes (PSV, check valve
 DXF / xlsx export; process data with size-all and undo; an old (schema 1, pre-feature) project imported through File ▸
 Import, used with every feature and reloaded; dark theme on simulation, Calc, documents, 3D and the shortcut list; mode
 interplay (simulation × 3D × compare × documents × sheets × tidy × undo); a 300-item drawing; the command palette.
+
+## 17. Phase 0 foundation (tests, storage, security, installable app)
+
+### 17.1 Tests (`package.json`, `tests/`)
+- `npm run test:unit` — Node's built-in runner, no dependencies. `tests/helpers/load.mjs` runs app scripts in a VM with a
+  small DOM stub (`loadPID(...files)`, `FOUNDATION` = core, model, symbols). Suites: `procdata-lib` (golden values from
+  API 520 worked examples, the Moody chart and hand calculations), `model-migrate` (fixtures in `tests/fixtures/`),
+  `pwa` (precache list vs. index.html, manifest, CSP), `claude-models`.
+- `npm run test:e2e` — Playwright, driving the app from `file://` like a user. Locally it uses the installed Edge
+  (`PW_CHANNEL=chrome` for Chrome), on CI Playwright's Chromium. `tests/serve.mjs` serves the folder on port 4173 for the
+  http(s)-only tests. On a path containing `&` call `node node_modules/@playwright/test/cli.js test` (npm's Windows shims
+  break on `&`; the npm scripts already do this).
+- `.github/workflows/test.yml` runs unit tests, a syntax check of every script and the browser tests on every push to
+  main and every pull request.
+
+### 17.2 Schema versions (`model.js`)
+`Model.SCHEMA` is the current drawing schema; `Model.MIGRATIONS[n](json)` upgrades a schema-n document to n + 1 in
+place and `migrate()` runs the chain before normalising. Raising `SCHEMA` needs the step and a fixture. A document from a
+newer schema opens as well as possible, keeps unknown keys, and gets `meta.newerSchema`; File ▸ Import warns about it.
+Optional feature data keeps using `Model.migrateHooks` (no schema bump).
+
+### 17.3 `PID.FileLink` (js/filelink.js)
+Save to file / Open file with the File System Access API. The link (project id → `FileSystemFileHandle`) is kept in the
+separate IndexedDB database `pid-filelinks`. On `doc:commit` the current drawing is written to the file after 1.2 s in
+the normal project-file format (no versions or activity). Without write permission it pauses and offers Reconnect.
+Bus: `filelink:change` {state: 'none' | 'active' | 'paused', fileName, projectId}, `filelink:written`.
+
+### 17.4 `PID.Health` (js/health.js)
+Persistent-storage request, a warning above 80 % of the quota, and a backup reminder (projects changed since the last
+backup and the backup older than 14 days; dismissing snoozes 3 days). `exchange.js` emits `backup:done` after a backup
+download. Meta keys `health.lastBackup`, `health.firstSeen`, `health.snoozeUntil`. Command `help.storage`.
+
+### 17.5 `PID.PWA` (js/pwa.js, sw.js, manifest.webmanifest, icons/)
+Only over http(s): adds the manifest link and registers `sw.js` (network first, cache fallback, everything precached at
+install). The manifest's `file_handlers` let the installed app open `.pid.json` files through `PID.FileLink.openHandle`.
+On `file://` it does nothing.
+
