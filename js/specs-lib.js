@@ -40,34 +40,54 @@
   const TYPE_OF_SYMBOL = {};
   for (const k in VALVE_TYPES) for (const s of VALVE_TYPES[k].symbols) TYPE_OF_SYMBOL[s] = k;
 
-  /* Allowable stress S (MPa) against temperature (°C) for the wall-thickness check: TYPICAL values after ASME B31.3
-   * Table A-1 (seamless A106 Gr. B; A312 TP316). Check them against the edition your project uses. */
+  /* Allowable stress S (MPa) against temperature (°C) for the wall-thickness check. TYPICAL values, NOT verified against
+   * ASME B31.3 Table A-1; check them against the edition your project uses.
+   * CS (seamless A106 Gr. B): 20 ksi up to 400 °F is confirmed by secondary sources, the hotter rows are not.
+   * 316 (A312 TP316/316L): the lowest published row found (engineeringtoolbox.com d_346, 16.7 ksi at 100 °F to 12.6 ksi at
+   * 750 °F). Sources disagree and give TP316 up to 20 ksi, so this errs on the thick-wall side. */
   const STRESS_CS = [[-29, 137.9], [38, 137.9], [204, 137.9], [260, 130.3], [316, 119.3], [343, 117.2], [371, 113.8], [399, 89.6], [427, 74.5]];
-  const STRESS_316 = [[-196, 137.9], [38, 137.9], [149, 137.9], [204, 133.1], [260, 124.1], [316, 117.2], [343, 114.5], [371, 112.4], [399, 111.0], [427, 109.6]];
+  const STRESS_316 = [[-196, 115.1], [38, 115.1], [149, 115.1], [204, 106.9], [260, 99.3], [316, 93.1], [343, 91.0], [371, 88.9], [400, 86.8]];
+
+  /* ASME B16.5 flange ratings, barg at °C, from public tables (not the standard itself): group 1.1 (A105) from
+   * engineeringtoolbox.com and wermac.org, which agree; 2.3 (316L / 304L) from wermac.org; 2.2 (316) from
+   * texasflange.com, given there in psig at °F and converted here. First row = −29…38 °C; colder counts as the same. */
+  const fromPsi = rows => rows.map(([f, ...p]) => [(f - 32) / 1.8, ...p.map(v => v / 14.5038)]);
+  const FLANGE_CLASSES = ['150', '300', '600'];
+  const FLANGE = {
+    '1.1': [[38, 19.6, 51.1, 102.1], [50, 19.2, 50.1, 100.2], [100, 17.7, 46.6, 93.2], [150, 15.8, 45.1, 90.2], [200, 13.8, 43.8, 87.6],
+      [250, 12.1, 41.9, 83.9], [300, 10.2, 39.8, 79.6], [325, 9.3, 38.7, 77.4], [350, 8.4, 37.6, 75.1], [375, 7.4, 36.4, 72.7],
+      [400, 6.5, 34.7, 69.4], [425, 5.5, 28.8, 57.5], [450, 4.6, 23.0, 46.0]],
+    '2.2': fromPsi([[100, 275, 720, 1440], [200, 235, 620, 1240], [300, 215, 560, 1120], [400, 195, 515, 1025], [500, 170, 480, 955],
+      [600, 140, 450, 900], [650, 125, 440, 885], [700, 110, 435, 870], [750, 95, 425, 855], [800, 80, 420, 845], [850, 65, 420, 835]]),
+    '2.3': [[38, 15.9, 41.4, 82.7], [50, 15.3, 40.0, 80.0], [100, 13.3, 34.8, 69.6], [150, 12.0, 31.4, 62.8], [200, 11.2, 29.2, 58.3],
+      [250, 10.5, 27.5, 54.9], [300, 10.0, 26.1, 52.1], [325, 9.3, 25.5, 51.0], [350, 8.4, 25.1, 50.1], [375, 7.4, 24.8, 49.5],
+      [400, 6.5, 24.3, 48.6], [425, 5.5, 23.9, 47.7], [450, 4.6, 23.4, 46.8]],
+  };
+  const FLANGE_TOL = 0.02; // the psig and bar tables are rounded separately and differ by up to about 1 %
 
   const codes = (cls, types) => types.reduce((o, t) => (o[t] = `${t.slice(0, 2).toUpperCase()}-${cls}`, o), {});
 
   const STARTERS = [
     {
-      code: 'A1', name: 'Carbon steel 150#', rating: '150#', material: 'Carbon steel (pipe A106 Gr. B)', mat: 'CS', sch: '40', ca: 1.5, stress: STRESS_CS,
+      code: 'A1', name: 'Carbon steel 150#', rating: '150#', material: 'Carbon steel (pipe A106 Gr. B)', mat: 'CS', group: '1.1', sch: '40', ca: 1.5, stress: STRESS_CS,
       ends: 'RF flanged ≥ 2", socket weld < 2"', service: 'General process, water, air, steam to 10 barg', tMin: -29, tMax: 425,
       pt: [[-29, 19.6], [38, 19.6], [100, 17.7], [150, 15.8], [200, 13.8], [250, 12.1], [300, 10.2], [350, 8.4], [400, 6.5], [425, 5.5]],
       valves: codes('A1', ['gate', 'globe', 'ball', 'check', 'butterfly', 'plug', 'needle']),
     },
     {
-      code: 'B1', name: 'Carbon steel 300#', rating: '300#', material: 'Carbon steel (pipe A106 Gr. B)', mat: 'CS', sch: '80', ca: 3, stress: STRESS_CS,
+      code: 'B1', name: 'Carbon steel 300#', rating: '300#', material: 'Carbon steel (pipe A106 Gr. B)', mat: 'CS', group: '1.1', sch: '80', ca: 3, stress: STRESS_CS,
       ends: 'RF flanged ≥ 2", socket weld < 2"', service: 'Higher-pressure process, pump discharges, steam', tMin: -29, tMax: 425,
-      pt: [[-29, 51.0], [38, 51.0], [100, 46.6], [150, 45.1], [200, 43.8], [250, 41.9], [300, 39.8], [350, 37.6], [400, 34.7], [425, 28.8]],
+      pt: [[-29, 51.1], [38, 51.1], [100, 46.6], [150, 45.1], [200, 43.8], [250, 41.9], [300, 39.8], [350, 37.6], [400, 34.7], [425, 28.8]],
       valves: codes('B1', ['gate', 'globe', 'ball', 'check', 'plug', 'needle']),
     },
     {
-      code: 'S1', name: 'Stainless 316 150#', rating: '150#', material: 'Stainless steel 316/316L dual certified (pipe A312)', mat: 'SS', sch: '10S', ca: 0, stress: STRESS_316,
+      code: 'S1', name: 'Stainless 316 150#', rating: '150#', material: 'Stainless steel 316/316L dual certified (pipe A312)', mat: 'SS', group: '2.2', sch: '10S', ca: 0, stress: STRESS_316,
       ends: 'RF flanged ≥ 2", butt weld', service: 'Corrosive or clean process, solvents, low temperature', tMin: -196, tMax: 400,
       pt: [[-196, 19.0], [38, 19.0], [100, 16.2], [150, 14.8], [200, 13.7], [250, 12.1], [300, 10.2], [350, 8.4], [400, 6.5]],
       valves: codes('S1', ['gate', 'globe', 'ball', 'check', 'butterfly', 'needle', 'diaphragm']),
     },
     {
-      code: 'S3', name: 'Stainless 316 300#', rating: '300#', material: 'Stainless steel 316/316L dual certified (pipe A312)', mat: 'SS', sch: '40', ca: 0, stress: STRESS_316,
+      code: 'S3', name: 'Stainless 316 300#', rating: '300#', material: 'Stainless steel 316/316L dual certified (pipe A312)', mat: 'SS', group: '2.2', sch: '40', ca: 0, stress: STRESS_316,
       ends: 'RF flanged, butt weld', service: 'Corrosive service at higher pressure', tMin: -196, tMax: 400,
       pt: [[-196, 49.6], [38, 49.6], [100, 42.2], [150, 38.5], [200, 35.7], [250, 33.4], [300, 31.6], [350, 30.3], [400, 29.4]],
       valves: codes('S3', ['gate', 'globe', 'ball', 'check', 'needle']),
@@ -84,7 +104,7 @@
       pt: [[-10, 10], [150, 10]],
       valves: codes('H1', ['diaphragm', 'ball', 'butterfly', 'check']),
     },
-  ].map(c => Object.assign(c, { stress: c.stress || [], E: 1, millTol: 12.5, notes: EXAMPLE_NOTE, starter: true }));
+  ].map(c => Object.assign(c, { group: c.group || '', stress: c.stress || [], E: 1, millTol: 12.5, notes: EXAMPLE_NOTE, starter: true }));
 
   /* ---------------------------------------------- normalising ----------------------------------------------- */
 
@@ -110,7 +130,7 @@
       sch: str(c.sch).trim(), ca: num(c.ca), ends: str(c.ends).trim(), service: str(c.service).trim(),
       tMin: tMin !== null ? tMin : (pt.length ? pt[0][0] : null), tMax: tMax !== null ? tMax : (pt.length ? pt[pt.length - 1][0] : null),
       pt, valves, notes: str(c.notes).trim(), starter: !!c.starter,
-      stress, E: inRange(num(c.E), 0.5, 1, 1), millTol: inRange(num(c.millTol), 0, 25, 12.5),
+      group: str(c.group).trim(), stress, E: inRange(num(c.E), 0.5, 1, 1), millTol: inRange(num(c.millTol), 0, 25, 12.5),
     };
   }
 
@@ -147,6 +167,24 @@
     return pt[pt.length - 1][1];
   }
 
+  /** B16.5 pressure class in a rating text ('150#', 'Class 300', 'CL600', '150 lb') or null ('PN16', 'Clamp 10 bar'). */
+  function flangeClass(rating) {
+    const m = /^(?:class|cl\.?|ansi)?\s*(150|300|600)\s*(?:#|lbs?\.?)?(?:\s*rf)?$/i.exec(str(rating).trim());
+    return m ? m[1] : null;
+  }
+  /** Flange rating (barg) at T (°C) for the class's rating and B16.5 material group; null when unknown / off the table. */
+  function flangeAllowable(cls, T) {
+    const rows = cls && FLANGE[cls.group], fc = cls && flangeClass(cls.rating);
+    if (!rows || !fc || !isNum(T)) return null;
+    const col = FLANGE_CLASSES.indexOf(fc) + 1;
+    return interp(rows.map(r => [r[0], r[col]]), Math.max(T, rows[0][0]));
+  }
+  /** Rows of the class's P–T table above its flange rating: [{t, p, allow}]. */
+  function flangeExcess(cls) {
+    return ((cls && cls.pt) || []).map(([t, p]) => ({ t, p, allow: flangeAllowable(cls, t) }))
+      .filter(r => r.allow !== null && r.p > r.allow * (1 + FLANGE_TOL));
+  }
+
   /** Maximum allowable pressure over the whole table (barg) and its temperature. */
   function maxRating(cls) {
     if (!cls || !cls.pt || !cls.pt.length) return null;
@@ -171,13 +209,14 @@
       out.push({ key: 'tmin', sev: 'error', text: `${isNum(Tmin) ? 'Minimum design' : 'Design'} temperature ${low} °C is below the ${cls.tMin} °C limit of class ${cls.code}` });
     }
     if (isNum(P)) {
-      if (!cls.pt || !cls.pt.length) out.push({ key: 'noTable', sev: 'warning', text: `Class ${cls.code} has no pressure–temperature limits to check against` });
-      else {
-        const at = isNum(T) ? T : 38;
-        const allow = allowable(cls, at);
-        if (allow !== null && P > allow + 1e-9) {
-          out.push({ key: 'pressure', sev: 'error', allow, text: `Design pressure ${P} barg exceeds the ${round(allow)} barg allowed by class ${cls.code} at ${at} °C` });
-        }
+      const at = isNum(T) ? T : 38;
+      const allow = allowable(cls, at), fl = flangeAllowable(cls, at);
+      if (allow !== null && P > allow + 1e-9) {
+        out.push({ key: 'pressure', sev: 'error', allow, text: `Design pressure ${P} barg exceeds the ${round(allow)} barg allowed by class ${cls.code} at ${at} °C` });
+      } else if (fl !== null && P > fl * (1 + FLANGE_TOL)) {
+        out.push({ key: 'flange', sev: 'error', allow: fl, text: `Design pressure ${P} barg exceeds the ${round(fl)} barg B16.5 rating of class ${flangeClass(cls.rating)} flanges (group ${cls.group}) at ${at} °C` });
+      } else if ((!cls.pt || !cls.pt.length) && fl === null) {
+        out.push({ key: 'noTable', sev: 'warning', text: `Class ${cls.code} has no pressure–temperature limits to check against` });
       }
     }
     return out;
@@ -233,6 +272,6 @@
   PID.SpecLib = {
     STARTERS, VALVE_TYPES, EXAMPLE_NOTE,
     normalizeClass, normalizeSettings, starter, find, norm, allowable, interp, maxRating, checkDesign, wallCheck, valveType, valveCode, summary,
-    STRESS_CS, STRESS_316,
+    STRESS_CS, STRESS_316, FLANGE, flangeClass, flangeAllowable, flangeExcess,
   };
 })(window.PID);

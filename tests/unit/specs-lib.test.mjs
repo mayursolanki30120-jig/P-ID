@@ -116,3 +116,45 @@ test('wall thickness: a thin schedule with corrosion allowance fails, and unknow
   assert.equal(L.wallCheck(A1, C.sizeByNps(4), { T: 100 }).ok, null, 'no pressure');
   assert.equal(L.wallCheck(A1, C.sizeByNps(4), { P: 5, T: 500 }).ok, null, 'above 482 °C');
 });
+
+/* ---------- flange ratings, ASME B16.5 ---------- */
+test('flange rating: published points, interpolation and cold service', () => {
+  const g = (group, rating, T) => L.flangeAllowable({ group, rating }, T);
+  assert.equal(g('1.1', '150#', 38), 19.6);
+  assert.equal(g('1.1', 'Class 600', 300), 79.6);
+  near(g('1.1', '300#', 225), (43.8 + 41.9) / 2, 1e-9, 'midway 200-250 °C');
+  near(g('2.2', '300#', 204.444), 515 / 14.5038, 1e-4, '515 psig at 400 °F');
+  assert.equal(g('2.3', '150#', 100), 13.3);
+  assert.equal(g('2.3', '150#', -100), 15.9);
+  assert.equal(g('1.1', '150#', 500), null);
+  assert.equal(g('', '150#', 38), null);
+  assert.equal(g('1.1', 'PN16', 38), null);
+});
+
+test('flange class is read only from B16.5 rating texts', () => {
+  for (const [t, v] of [['150#', '150'], ['Class 300', '300'], ['CL600', '600'], ['150 lb', '150'], ['PN10', null], ['1500#', null], ['Clamp 10 bar', null], ['', null]])
+    assert.equal(L.flangeClass(t), v, t);
+});
+
+test('starter classes stay within B16.5; 316L flanges with 316 limits do not', () => {
+  for (const c of L.STARTERS) assert.deepEqual(plain(L.flangeExcess(c)), [], c.code);
+  const bad = L.flangeExcess(L.normalizeClass({ ...plain(L.starter('S1')), group: '2.3' }));
+  assert.ok(bad.length > 0);
+  assert.equal(bad[0].allow, 15.9);
+});
+
+test('checkDesign falls back to the flange rating when the class table is missing or too high', () => {
+  const none = L.normalizeClass({ code: 'N', rating: '150#', group: '1.1' });
+  assert.deepEqual(plain(L.checkDesign(none, { P: 13, T: 200 })), []);
+  assert.deepEqual(plain(L.checkDesign(none, { P: 16, T: 200 }).map(x => [x.key, x.allow])), [['flange', 13.8]]);
+  const high = L.normalizeClass({ code: 'H', rating: '150#', group: '1.1', pt: [[0, 40], [300, 40]] });
+  assert.deepEqual(plain(L.checkDesign(high, { P: 30, T: 100 }).map(x => x.key)), ['flange']);
+});
+
+test('316/316L starters use the conservative published stress row, over their whole temperature range', () => {
+  const S1 = L.starter('S1');
+  const w = L.wallCheck(S1, C.sizeByNps(4), { P: 10, T: 204 });
+  near(w.S, 15.5 * 6.89476, 1e-3, '15.5 ksi at 400 °F');
+  near(w.t, 1 * 114.3 / (2 * (106.9 + 0.4)), 1e-9, 't');
+  for (const c of L.STARTERS.filter(x => x.stress.length)) for (const T of [c.tMin, c.tMax]) assert.ok(L.interp(c.stress, T) > 0, `${c.code} at ${T} °C`);
+});

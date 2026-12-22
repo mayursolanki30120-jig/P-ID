@@ -153,6 +153,18 @@
       },
     },
     {
+      id: 'spec.flange', title: 'Class limits above flange rating', severity: 'error',
+      description: 'Piping classes in use whose pressure–temperature limits are higher than the ASME B16.5 rating of their flange class and material group.',
+      check(ctx, add) {
+        for (const cls of classes(ctx.doc)) {
+          const bad = L.flangeExcess(cls);
+          if (!bad.length) continue;
+          const ids = ctx.pipes.filter(p => isProcPipe(p) && L.norm(specOf(p)) === L.norm(cls.code)).map(p => p.id);
+          if (ids.length) add({ items: ids, key: L.norm(cls.code), message: `Class ${cls.code}: ${excessText(cls, bad)}` });
+        }
+      },
+    },
+    {
       id: 'spec.wall', title: 'Pipe wall too thin', severity: 'error',
       description: 'Lines whose class schedule is thinner than the wall needed for the design pressure (ASME B31.3 §304.1.2, with corrosion allowance and mill tolerance).',
       check(ctx, add) {
@@ -189,6 +201,7 @@
     },
   ];
 
+  const excessText = (cls, bad) => `${bad[0].p} barg at ${bad[0].t} °C is above the ${bad[0].allow.toFixed(1)} barg B16.5 rating (class ${L.flangeClass(cls.rating)}, group ${cls.group})${bad.length > 1 ? `, and ${bad.length - 1} more row${bad.length > 2 ? 's' : ''}` : ''}`;
   const fmt2 = v => (Math.round(v * 100) / 100).toFixed(2);
   /** Wall check of a line in a class (null when the line has no parsable size). */
   function wallFor(doc, pipe, cls) {
@@ -219,6 +232,7 @@
         'spec.unknown': { cat: 'standards', sev: 'low', why: 'A class code that is not defined cannot be checked and will not reach the material take-off.', fix: 'Define the class or correct the code.' },
         'spec.rating': { cat: 'safety', sev: 'high', why: 'Piping used above its class rating can leak or rupture.', fix: 'Choose a higher-rated class or lower the design conditions.' },
         'spec.break': { cat: 'standards', sev: 'medium', why: 'Without a spec break the boundary between two piping classes is unclear to construction and inspection.', fix: 'Insert a Spec Break symbol where the class changes.' },
+        'spec.flange': { cat: 'safety', sev: 'high', why: 'Limits above the flange rating let lines be designed past what their flanges can hold.', fix: 'Correct the class limits, its rating or its material group.' },
         'spec.wall': { cat: 'safety', sev: 'high', why: 'A pipe wall thinner than the pressure design thickness can burst.', fix: 'Use a heavier schedule (or a class that specifies one) or lower the design pressure.' },
         'spec.valve': { cat: 'standards', sev: 'low', why: 'A valve type the class does not list has no approved valve code to buy.', fix: 'Use a valve type from the class or add the valve to the class.' },
       });
@@ -342,7 +356,7 @@
 
   const FIELDS = [
     ['code', 'Code', 'A1'], ['name', 'Name', 'Carbon steel 150#'], ['rating', 'Rating', '150# / PN16'], ['material', 'Material', 'A106 Gr. B'],
-    ['sch', 'Schedule', '40'], ['ca', 'Corrosion allowance (mm)', '1.5'], ['ends', 'End connections', 'RF flanged'], ['service', 'Service', 'General process'],
+    ['group', `Flange material group (B16.5: ${Object.keys(L.FLANGE).join(', ')})`, '1.1'], ['sch', 'Schedule', '40'], ['ca', 'Corrosion allowance (mm)', '1.5'], ['ends', 'End connections', 'RF flanged'], ['service', 'Service', 'General process'],
     ['tMin', 'Min. temperature (°C)', '-29'], ['tMax', 'Max. temperature (°C)', '425'], ['E', 'Weld joint factor E', '1'],
     ['millTol', 'Mill tolerance (%)', '12.5'], ['notes', 'Notes', ''],
   ];
@@ -381,6 +395,7 @@
         label: 'Save', primary: true, onClick: () => {
           const out = { valves: {}, starter: false };
           for (const [k] of FIELDS) out[k] = inputs[k].value.trim();
+          if (out.group && !L.FLANGE[out.group]) { err.textContent = `Flange material group must be ${Object.keys(L.FLANGE).join(', ')} or empty (empty skips the flange check).`; return false; }
           const p = textToPt(pt.value);
           if (p.error) { err.textContent = p.error; return false; }
           out.pt = p.pt;
@@ -426,7 +441,8 @@
         list.append(el('div', { class: 'spec-row', 'data-code': c.code },
           el('div', { class: 'spec-row-main' },
             el('div', { class: 'spec-row-title' }, el('b', { class: 'mono' }, c.code), ' ', c.name, c.starter ? el('span', { class: 'spec-badge', title: c.notes }, 'example') : null),
-            el('div', { class: 'dim' }, [L.summary(c).split(' · ').slice(2).join(' · '), c.material, `${n} line piece${n === 1 ? '' : 's'}`].filter(Boolean).join(' · '))),
+            el('div', { class: 'dim' }, [L.summary(c).split(' · ').slice(2).join(' · '), c.material, `${n} line piece${n === 1 ? '' : 's'}`].filter(Boolean).join(' · ')),
+            L.flangeExcess(c).length ? el('div', { class: 'spec-err' }, excessText(c, L.flangeExcess(c))) : null),
           edit, del));
       }
       const missing = L.STARTERS.filter(s => !get(doc, s.code));

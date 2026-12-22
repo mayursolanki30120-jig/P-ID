@@ -1123,12 +1123,13 @@ On `file://` it does nothing.
 - `PID.SpecLib` is pure logic with no DOM: `STARTERS`, `normalizeClass`, `normalizeSettings`, `allowable(cls, T)`
   (linear interpolation in the P–T table, null outside it), `checkDesign(cls, {P, T, Tmin})`, `valveType(symbolId)`,
   `valveCode`, `wallCheck(cls, size, {P, T})` (B31.3 eq. 3a, W = 1, Y = 0.4; returns `ok: null` with a reason instead
-  of guessing), `summary`. Classes may carry `stress` [[°C, MPa]], `E` and `millTol` (%). Units are barg, °C and mm. Unit tests: `tests/unit/specs-lib.test.mjs`.
+  of guessing), `summary`. `flangeAllowable(cls, T)` and `flangeExcess(cls)`
+  use the B16.5 table `FLANGE` by `cls.group` and the class parsed from `cls.rating`. Classes may carry `group`, `stress` [[°C, MPa]], `E` and `millTol` (%). Units are barg, °C and mm. Unit tests: `tests/unit/specs-lib.test.mjs`.
 - `PID.Specs` holds the project's classes in `doc.settings.specs = {v: 1, classes}`. Lines keep the class code in
   `props.spec` (unchanged, so the line-number builder, DEXPI and the line list keep working) and design conditions in
   `props.designP / designT / designTmin` (SI; the panel converts for US units). Picking a starter code copies the class
   into the project (`adopt`), so a drawing never changes when the starter list does.
-- Check rules `spec.unknown`, `spec.rating`, `spec.wall`, `spec.break`, `spec.valve` are pushed into `PID.Lint.RULES` at init (like
+- Check rules `spec.unknown`, `spec.rating`, `spec.flange`, `spec.wall`, `spec.break`, `spec.valve` are pushed into `PID.Lint.RULES` at init (like
   ProcData's rules). `spec.unknown` has a fix (`adopt`).
 - Properties calls `PID.Specs.propsSection(d, item, {section, row, numberInput, bind, act})` for lines and valves.
   The line-list generator (`designOfEnds` in docs-gen.js) prefers the line's own design values over the equipment's.

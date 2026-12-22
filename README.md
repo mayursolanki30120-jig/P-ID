@@ -718,11 +718,17 @@ pressure–temperature limits and a valve code per valve type.
 - **Wall thickness** (ASME B31.3 §304.1.2, eq. 3a): with a size and design pressure, the section shows the wall the
   line needs — pressure thickness plus corrosion allowance, divided by (1 − mill tolerance) — against the class's
   schedule, for example *Wall: 2.47 mm needed · Sch 40 = 6.02 mm ✓*. Hover it for the formula and the stress used. The
-  starter steel classes carry **typical allowable stresses** after B31.3 Table A-1 (A106 Gr. B, A312 TP316); check them
-  against your edition. Classes without a stress table (PVC, hygienic tube) are not checked, and neither are lines above
-  482 °C or with a schedule outside the pipe table — the app never guesses one.
+  starter steel classes carry **typical allowable stresses that have not been verified against ASME B31.3 Table A-1**:
+  check them against your edition. Published values for 316/316L disagree, so the lower ones are used. Classes without a
+  stress table (PVC, hygienic tube) are not checked, and neither are lines above 482 °C or with a schedule outside the
+  pipe table — the app never guesses one.
+- **Flange rating** (ASME B16.5): when a class has a rating of 150#, 300# or 600# and a flange material group (1.1 carbon
+  steel, 2.2 stainless 316, 2.3 stainless 304L / 316L), its limits and the line's design conditions are also checked
+  against the flange rating, up to about 450 °C. A 2 % margin allows for rounding between the psi and bar tables. The
+  tables come from public web pages, not the standard itself. Classes you made before this check have no group: set it
+  in the class editor to switch the check on.
 - Select a valve: the section shows its class and **valve code** (for example `GA-A1` for a gate valve in A1).
-- **Check** (`Alt+K`) adds five rules: *design conditions above class rating* (error), *pipe wall too thin* (error), *spec break not shown* (two
+- **Check** (`Alt+K`) adds six rules: *design conditions above class rating* (error), *pipe wall too thin* (error), *class limits above flange rating* (error), *spec break not shown* (two
   classes meet at a valve, fitting or branch without a Spec Break symbol), *piping class not defined* (with a one-click
   fix when a starter class has that code) and *valve type not in piping class*.
 

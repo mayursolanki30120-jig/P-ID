@@ -203,3 +203,25 @@ test('wall thickness: the panel shows the check, a too-thin schedule is an error
   expect((await specIssues(page)).filter(i => i.rule === 'spec.wall')).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test('flange rating: a class above its B16.5 rating is reported in Check and in the manager', async ({ page }) => {
+  const errors = collectErrors(page);
+  await openApp(page);
+  await setup(page, {});
+  const flange = async () => (await specIssues(page)).filter(i => i.rule === 'spec.flange');
+  expect(await flange()).toEqual([]);
+  await page.evaluate(() => PID.Commands.run('proc.specs'));
+  const row = page.locator('.spec-row[data-code="A1"]');
+  const ed = page.locator('.spec-edit-modal');
+  await row.locator('[data-act="edit"]').click();
+  await ed.locator('[data-field="group"]').fill('9.9');
+  await ed.getByRole('button', { name: 'Save' }).click();
+  await expect(ed.locator('.spec-err')).toContainText('must be 1.1, 2.2, 2.3 or empty');
+  await ed.locator('[data-field="group"]').fill('2.3'); // 316L flanges: 15.9 barg, the class says 19.6
+  await ed.getByRole('button', { name: 'Save' }).click();
+  await expect(row.locator('.spec-err')).toContainText('above the 15.9 barg B16.5 rating (class 150, group 2.3)');
+  const is = await flange();
+  expect(is).toHaveLength(1);
+  expect(is[0].sev).toBe('error');
+  expect(errors).toEqual([]);
+});
