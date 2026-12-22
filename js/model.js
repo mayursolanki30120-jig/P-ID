@@ -46,7 +46,47 @@
     return {
       gridSize: 10, snap: true, showGrid: true, lineJumps: 'arc', tagStart: 101,
       defaultLineType: 'process', wheel: 'zoom', healOnDelete: true,
+      floors: defaultFloors(),
     };
+  }
+
+  /** Building floors (levels) equipment can stand on: name + elevation of the floor top in metres. */
+  function defaultFloors() {
+    return [{ name: 'Ground floor', elev: 0 }, { name: 'First floor', elev: 5 }, { name: 'Second floor', elev: 10 }];
+  }
+  /** Clean floor list (array of {name, elev}); falls back to the defaults. */
+  function normFloors(list) {
+    if (!Array.isArray(list) || !list.length) return defaultFloors();
+    return list.filter(isObj).map((f, i) => ({ name: str(f.name).trim() || `Floor ${i}`, elev: num(f.elev, i * 5) }));
+  }
+  /** Elevation as drawn on P&IDs: 'EL ±0.000' / 'EL +5.000' / 'EL -1.200'. */
+  function fmtElev(m) {
+    const v = Math.round(num(m) * 1000) / 1000;
+    return 'EL ' + (v === 0 ? '\u00b1' : v > 0 ? '+' : '-') + Math.abs(v).toFixed(3);
+  }
+  /** Floor index of a component (props.floor), or -1 when none is set. */
+  function floorIndex(it, floors) {
+    const raw = it && it.props ? it.props.floor : '';
+    if (raw === '' || raw === null || raw === undefined) return -1;
+    const i = Math.floor(num(raw, -1));
+    return i >= 0 && i < floors.length ? i : -1;
+  }
+  /** Floors of a document's settings (or of the open document). */
+  function floorsOf(settings) {
+    if (!settings && PID.app && PID.app.doc) settings = PID.app.doc.settings;
+    return normFloors(settings && settings.floors);
+  }
+  /** {index, name, elev} of the floor a component stands on (ground / first floor when none is set). */
+  function floorOf(it, settings) {
+    const floors = floorsOf(settings);
+    const i = floorIndex(it, floors);
+    if (i < 0) {
+      // not set: the lowest floor at or above 0 m (the ground floor)
+      let g = 0;
+      floors.forEach((f, k) => { if (Math.abs(f.elev) < Math.abs(floors[g].elev)) g = k; });
+      return { index: g, name: floors[g].name, elev: floors[g].elev, set: false };
+    }
+    return { index: i, name: floors[i].name, elev: floors[i].elev, set: true };
   }
 
   function defaultDoc() {
@@ -247,6 +287,7 @@
     st.tagStart = Math.max(0, Math.floor(num(st.tagStart, 101)));
     if (['arc', 'gap', 'none'].indexOf(st.lineJumps) < 0) st.lineJumps = st.lineJumps === false ? 'none' : 'arc';
     if (!PID.LineTypes[st.defaultLineType]) st.defaultLineType = 'process';
+    st.floors = normFloors(st.floors);
 
     const ids = new Set();
     const ctx = { symbolDef: id => PID.Symbols.get(id) || embeddedDef(out.customSymbols, id) || PID.Symbols.missing(id) };
@@ -358,6 +399,11 @@
     const lines = [];
     if (it.showTag !== false && it.tag) lines.push(String(it.tag));
     if (it.showDesc && it.desc) String(it.desc).split('\n').forEach(l => lines.push(l));
+    // floor / elevation line for equipment placed on a floor (props.floor set)
+    if (it.showFloor !== false && it.props && it.props.floor !== undefined && it.props.floor !== '' && it.props.floor !== null) {
+      const f = floorOf(it);
+      if (f.set) lines.push(`${f.name.toUpperCase()} ${fmtElev(f.elev)}`);
+    }
     if (!lines.length) return null;
     def = def || symbolDef(it.symbol);
     const b = PID.Symbols.bboxWorld(it, def);
@@ -384,6 +430,11 @@
     return { lines, size, lineHeight: lh, x, y: top, anchor, box: { x: bx, y: top, w, h: blockH } };
   }
   Model.componentLabel = componentLabel;
+  Model.defaultFloors = defaultFloors;
+  Model.normFloors = normFloors;
+  Model.fmtElev = fmtElev;
+  Model.floorsOf = floorsOf;
+  Model.floorOf = floorOf;
 
   /** Approximate world bbox of an item {x,y,w,h}. opts.label=false excludes component labels. */
   function itemBBox(it, doc, opts = {}) {

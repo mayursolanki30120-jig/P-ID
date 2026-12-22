@@ -964,6 +964,9 @@
     });
     parts.push(section('notes', 'Notes', [block(null, notes, { hint: 'One note per line. Notes are listed in the legend panel.' })], { countFn: () => (sh().notes || []).length, count: (sh().notes || []).length }));
 
+    /* floors */
+    parts.push(floorsSection(d));
+
     /* settings */
     const grid = numberInput({ key: 'settings.gridSize', label: 'Edit grid size', unit: 'px', min: 1, max: 100, step: 5, decimals: 2, get: () => st().gridSize, set: v => setSet({ gridSize: v }) });
     const tagStart = numberInput({ key: 'settings.tagStart', label: 'Edit tag start number', min: 0, max: 99999, step: 1, integer: true, get: () => st().tagStart, set: v => setSet({ tagStart: v }) });
@@ -1033,6 +1036,58 @@
       if (c) { try { c.focus(); } catch (e) { /* ignore */ } }
     };
     return listEl;
+  }
+
+  /** Building floors (levels): name + elevation (m). Equipment picks one in its Floor field. */
+  function floorsSection(d) {
+    const floors = () => PID.Model.floorsOf(d.settings);
+    const setFloors = list => d.setSettings({ floors: list });
+    const list = listEditor({
+      prefix: 'floor', cls: 'pp-floors', items: floors, empty: 'No floors.',
+      row: (f, i, n) => {
+        const name = textInput({
+          key: `floor.${i}.name`, label: 'Rename floor', aria: 'Floor name', placeholder: 'Floor name',
+          get: () => (floors()[i] || {}).name, set: v => { const l = PID.clone(floors()); if (!l[i]) return; l[i].name = String(v); setFloors(l); },
+        });
+        const elev = numberInput({
+          key: `floor.${i}.elev`, label: 'Edit floor elevation', aria: 'Elevation', unit: 'm', step: 0.5, decimals: 3, min: -50, max: 500,
+          get: () => (floors()[i] || {}).elev, set: v => { const l = PID.clone(floors()); if (!l[i]) return; l[i].elev = +v || 0; setFloors(l); },
+        });
+        const used = () => d.components().filter(c => String((c.props || {}).floor) === String(i)).length;
+        const del = iconBtn('trash', 'Delete floor', () => act('Delete floor', () => {
+          const l = PID.clone(floors());
+          if (l.length <= 1) return;
+          l.splice(i, 1);
+          // keep equipment on the same floor: re-index the floors above, clear the deleted one
+          for (const c of d.components()) {
+            const v = (c.props || {}).floor;
+            if (v === undefined || v === null || v === '') continue;
+            const k = +v;
+            if (k === i) d.update(c.id, { props: { floor: '' } });
+            else if (k > i) d.update(c.id, { props: { floor: String(k - 1) } });
+          }
+          setFloors(l);
+        }), { cls: 'danger', key: `floor.${i}.del` });
+        del.disabled = n <= 1;
+        const count = el('span', { class: 'pp-floor-n', title: 'Equipment on this floor' });
+        bind({ sync() { const k = used(); count.textContent = k ? String(k) : ''; } }).sync();
+        return el('div', { class: 'pp-floor', 'data-index': String(i) }, name, elev, count, del);
+      },
+    });
+    const add = () => {
+      const l = PID.clone(floors());
+      const last = l[l.length - 1];
+      const ord = ['Ground', 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth'][l.length];
+      l.push({ name: ord ? `${ord} floor` : `Floor ${l.length}`, elev: last ? last.elev + 5 : 0 });
+      act('Add floor', () => setFloors(l));
+      syncList(S.bindings, false);
+      list.ppFocus(l.length - 1, 'name');
+    };
+    return section('floors', 'Floors', [
+      list,
+      smallBtn('Add floor', 'plus', add, { cls: 'pp-add', key: 'floor.addBtn' }),
+      hint('Pick a floor for each piece of equipment (Equipment data › Floor). The floor is shown under its tag and sets its elevation in the 3D view.'),
+    ], { actions: [iconBtn('plus', 'Add floor', add, { key: 'floor.add' })], count: floors().length, countFn: () => floors().length });
   }
 
   function revisionsSection(d) {
@@ -1366,6 +1421,13 @@
         const ph = { service: 'e.g. FEED PUMP', designPressure: 'e.g. 10 barg', designTemp: 'e.g. 50 °C', material: 'e.g. SS316' }[k] || '';
         return row(label, textInput({ key: `prop:${k}`, label: `Edit ${label.toLowerCase()}`, placeholder: ph, get: () => prop(k, f), set: v => updProps({ [k]: v }) }));
       });
+      // floor (level) the equipment stands on: shown under the tag on the sheet, sets its elevation in 3D
+      const floorOpts = () => [['', 'Not set (ground)']].concat(PID.Model.floorsOf(d.settings).map((f, i) => [String(i), `${f.name} — ${PID.Model.fmtElev(f.elev)}`]));
+      eqRows.unshift(row('Floor', selectInput({
+        key: 'prop:floor', label: 'Set floor', options: floorOpts(),
+        get: () => { const v = (cur().props || {}).floor; return v === undefined || v === null ? '' : String(v); },
+        set: v => updProps({ floor: v }),
+      }), { tip: 'Floor (level) the equipment stands on. Shown under the tag; places it at that elevation in the 3D view.' }));
       parts.push(section('equipment', 'Equipment data', eqRows));
     }
 
