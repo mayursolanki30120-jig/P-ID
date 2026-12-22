@@ -264,7 +264,7 @@
   function wrapDoc(d) {
     if (!d || st.wrapped.has(d)) return;
     st.wrapped.add(d);
-    const commit = d.commit, nextTag = d.nextTag, nextLoop = d.nextLoop;
+    const commit = d.commit;
     d.commit = function () {
       if (this.dirty && store(this) && !st.syncing) {
         st.syncing = true;
@@ -273,32 +273,7 @@
       return commit.apply(this, arguments);
     };
     // tags and loop numbers are unique across the project: new numbers continue after every sheet's highest
-    d.nextTag = function (prefix) {
-      const own = nextTag.apply(this, arguments);
-      const s = store(this);
-      if (!s || !own || s.list.length < 2) return own;
-      const p = str(prefix).trim();
-      const re = new RegExp('^' + escRe(p) + '-(\\d+)', 'i');
-      let max = parseInt(own.slice(own.lastIndexOf('-') + 1), 10) - 1;
-      for (const e of s.list) for (const it of e.items || []) { const m = it && it.tag && re.exec(it.tag); if (m) max = Math.max(max, parseInt(m[1], 10)); }
-      return `${p}-${max + 1}`;
-    };
-    d.nextLoop = function () {
-      const own = nextLoop.apply(this, arguments);
-      const s = store(this);
-      if (!s || s.list.length < 2) return own;
-      let max = parseInt(own, 10) - 1;
-      for (const e of s.list) {
-        for (const it of e.items || []) {
-          if (!it || it.type !== 'component') continue;
-          const def = this.symbolDef(it);
-          if (!def || !def.instrument) continue;
-          const m = /(\d+)/.exec(str(it.props && it.props.loop));
-          if (m) max = Math.max(max, parseInt(m[1], 10));
-        }
-      }
-      return String(max + 1);
-    };
+    d.tagItems = function () { return [].concat(...list(this).map(s => s.items)); };
   }
 
   /** Company / project / client typed on one sheet follow on the sheets that had the same value. */
