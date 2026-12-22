@@ -638,7 +638,7 @@
       const o = (PID.UI && PID.UI.normOptions ? PID.UI.normOptions(f.options) : []).find(x => String(x.value) === String(v));
       return o ? String(o.label) : String(v);
     }
-    return str(v);
+    return str(v) + (f.unit ? ` ${f.unit}` : '');
   }
   const USED_PROPS = /^(service|duty|designpressure|design_pressure|designtemp|designtemperature|design_temp|material|moc|data|size|text|fn|loop|loc|locline|proc)$/i;
 

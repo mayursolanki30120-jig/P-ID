@@ -64,6 +64,35 @@
     const v = Math.round(num(m) * 1000) / 1000;
     return 'EL ' + (v === 0 ? '\u00b1' : v > 0 ? '+' : '-') + Math.abs(v).toFixed(3);
   }
+  /** Capacity in litres of a component (props.capacity), or null when not set. */
+  function capacityOf(it) {
+    const v = it && it.props ? it.props.capacity : null;
+    if (v === '' || v === null || v === undefined) return null;
+    const n = num(String(v).replace(/,/g, ''), NaN);
+    return isFinite(n) && n > 0 ? n : null;
+  }
+  /** '2,500 L' (up to 3 decimals for small volumes). */
+  function fmtCapacity(l) {
+    if (l === null || l === undefined || !isFinite(+l)) return '';
+    return (+l).toLocaleString('en-US', { maximumFractionDigits: +l < 10 ? 3 : +l < 1000 ? 1 : 0 }) + ' L';
+  }
+
+  /** Common materials of construction (suggestions; any text is allowed). */
+  const MOC_OPTIONS = [
+    'SS316L', 'SS316', 'SS304L', 'SS304', 'MSGL (glass-lined MS)', 'MS (carbon steel)', 'CS (IS 2062)', 'CS (SA 516 Gr. 70)',
+    'Hastelloy C-276', 'Hastelloy C-22', 'Alloy 20', 'Duplex SS 2205', 'Super duplex 2507', 'Inconel 625', 'Monel 400',
+    'Titanium Gr. 2', 'Tantalum', 'Nickel 200', 'Copper', 'Aluminium', 'Cast iron', 'PP', 'HDPE', 'PVDF', 'PVC', 'CPVC',
+    'FRP', 'PP/FRP', 'Borosilicate glass', 'Graphite', 'Concrete',
+  ];
+  const LINING_OPTIONS = ['None', 'Glass lined', 'PTFE lined', 'PFA lined', 'Rubber lined', 'Halar (ECTFE) coated', 'Epoxy coated', 'FRP lined', 'Brick lined', 'Electropolished'];
+  /** 'SS316L' / 'MS + PTFE LINED' (uppercase) or '' when no material is set. */
+  function mocText(it) {
+    const p = (it && it.props) || {};
+    const m = str(p.material).trim(), l = str(p.lining).trim();
+    const lin = l && !/^none$/i.test(l) ? l : '';
+    return [m, lin].filter(Boolean).join(' + ').toUpperCase();
+  }
+
   /** Floor index of a component (props.floor), or -1 when none is set. */
   function floorIndex(it, floors) {
     const raw = it && it.props ? it.props.floor : '';
@@ -399,6 +428,16 @@
     const lines = [];
     if (it.showTag !== false && it.tag) lines.push(String(it.tag));
     if (it.showDesc && it.desc) String(it.desc).split('\n').forEach(l => lines.push(l));
+    // capacity line for vessels / reactors / filters / tanks (props.capacity set)
+    if (it.showCapacity !== false) {
+      const cap = capacityOf(it);
+      if (cap !== null) lines.push(`CAP. ${fmtCapacity(cap)}`);
+    }
+    // material of construction line (opt-in per item)
+    if (it.showMoc) {
+      const moc = mocText(it);
+      if (moc) lines.push(`MOC: ${moc}`);
+    }
     // floor / elevation line for equipment placed on a floor (props.floor set)
     if (it.showFloor !== false && it.props && it.props.floor !== undefined && it.props.floor !== '' && it.props.floor !== null) {
       const f = floorOf(it);
@@ -435,6 +474,11 @@
   Model.fmtElev = fmtElev;
   Model.floorsOf = floorsOf;
   Model.floorOf = floorOf;
+  Model.capacityOf = capacityOf;
+  Model.MOC_OPTIONS = MOC_OPTIONS;
+  Model.LINING_OPTIONS = LINING_OPTIONS;
+  Model.mocText = mocText;
+  Model.fmtCapacity = fmtCapacity;
 
   /** Approximate world bbox of an item {x,y,w,h}. opts.label=false excludes component labels. */
   function itemBBox(it, doc, opts = {}) {

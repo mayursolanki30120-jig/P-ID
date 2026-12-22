@@ -1412,7 +1412,7 @@
 
     /* equipment data */
     if (def0.equipment) {
-      const eqRows = EQUIPMENT_KEYS.map(k => {
+      const eqRows = EQUIPMENT_KEYS.filter(k => k !== 'material').map(k => {
         const f = fieldDef(k);
         const label = f.label || k;
         if (k === 'data') {
@@ -1428,11 +1428,38 @@
         get: () => { const v = (cur().props || {}).floor; return v === undefined || v === null ? '' : String(v); },
         set: v => updProps({ floor: v }),
       }), { tip: 'Floor (level) the equipment stands on. Shown under the tag; places it at that elevation in the 3D view.' }));
+      // capacity (litres) for reactors, filters, vessels and tanks
+      if (PID.Symbols.hasCapacity && PID.Symbols.hasCapacity(def0)) {
+        const capIn = numberInput({
+          key: 'prop:capacity', label: 'Edit capacity', aria: 'Capacity in litres', unit: 'L', min: 0, max: 1e9, step: 100, decimals: 3, allowEmpty: true,
+          placeholder: 'e.g. 2500',
+          get: () => PID.Model.capacityOf(cur()), set: v => updProps({ capacity: v === null || v === undefined ? '' : v }),
+        });
+        const m3 = el('span', { class: 'pp-value pp-cap-m3' });
+        bind({ sync() { const c = PID.Model.capacityOf(cur()); m3.textContent = c === null ? '' : `= ${PID.fmt(c / 1000, 3)} m³`; } }).sync();
+        eqRows.splice(1, 0,
+          row('Capacity', [capIn, m3], { tip: 'Capacity (volume) in litres. Shown under the tag and in the equipment table.' }),
+          trow('Show capacity on sheet', toggle({ key: 'showCapacity', label: 'Toggle capacity label', get: () => cur().showCapacity !== false, set: v => upd({ showCapacity: v }) })));
+      }
       parts.push(section('equipment', 'Equipment data', eqRows));
+
+      /* material of construction */
+      const suggest = (input, list) => {
+        const dl = el('datalist', { id: nextId() }, list.map(v => el('option', { value: v })));
+        input.setAttribute('list', dl.id);
+        return [input, dl];
+      };
+      const mocIn = textInput({ key: 'prop:material', label: 'Edit material of construction', aria: 'Material of construction', placeholder: 'e.g. SS316L, MSGL, Hastelloy C-276', get: () => prop('material'), set: v => updProps({ material: v }) });
+      const linIn = textInput({ key: 'prop:lining', label: 'Edit lining / coating', aria: 'Lining or coating', placeholder: 'e.g. PTFE lined', get: () => prop('lining'), set: v => updProps({ lining: v }) });
+      parts.push(section('moc', 'Material of construction (MOC)', [
+        row('Body MOC', suggest(mocIn, PID.Model.MOC_OPTIONS), { tip: 'Material of the main body / wetted parts. Pick from the list or type any material.' }),
+        row('Lining', suggest(linIn, PID.Model.LINING_OPTIONS), { tip: 'Lining or coating of the wetted surface, if any' }),
+        trow('Show MOC on sheet', toggle({ key: 'showMoc', label: 'Toggle MOC label', get: () => !!cur().showMoc, set: v => upd({ showMoc: v }) }), { tip: 'Adds a “MOC: …” line under the tag' }),
+      ]));
     }
 
     /* remaining symbol fields */
-    const skip = new Set((def0.instrument ? INSTRUMENT_KEYS : []).concat(def0.equipment ? EQUIPMENT_KEYS : []));
+    const skip = new Set((def0.instrument ? INSTRUMENT_KEYS : []).concat(def0.equipment ? EQUIPMENT_KEYS.concat(['capacity', 'floor', 'lining']) : []));
     const extra = (def0.fields || []).filter(f => f && f.key && !skip.has(f.key));
     if (extra.length) parts.push(section('fields', 'Symbol properties', extra.map(f => fieldRow(f, k => prop(k, f), (k, v) => updProps({ [k]: v })))));
 

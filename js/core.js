@@ -634,8 +634,17 @@ window.PID = window.PID || {};
     { key: 'data', label: 'Data', type: 'textarea', default: '' },
     { key: 'designPressure', label: 'Design pressure', type: 'text', default: '' },
     { key: 'designTemp', label: 'Design temp.', type: 'text', default: '' },
-    { key: 'material', label: 'Material', type: 'text', default: '' },
+    { key: 'material', label: 'Material of construction (MOC)', type: 'text', default: '' },
+    { key: 'lining', label: 'Lining / coating', type: 'text', default: '' },
   ];
+  /** Capacity (litres) for equipment that holds a volume: reactors, filters, vessels and tanks. */
+  const CAPACITY_FIELD = { key: 'capacity', label: 'Capacity', type: 'number', unit: 'L', default: '' };
+  function hasCapacity(def) {
+    if (!def || !def.equipment) return false;
+    const id = String(def.id || '');
+    return def.category === 'Vessels & Tanks' || /^(reactor|filter)\./.test(id) ||
+      /^(mixer\.tank|separator\.gasliquid|separator\.threephase)$/.test(id) || !!def.capacity;
+  }
   const INSTRUMENT_FIELDS = [
     { key: 'fn', label: 'Function letters', type: 'text', default: '' },
     { key: 'loop', label: 'Loop no.', type: 'text', default: '' },
@@ -667,6 +676,7 @@ window.PID = window.PID || {};
     const have = new Set(def.fields.map(f => f && f.key));
     const append = list => list.forEach(f => { if (!have.has(f.key)) { def.fields.push(PID.clone(f)); have.add(f.key); } });
     if (def.equipment) append(EQUIPMENT_FIELDS);
+    if (hasCapacity(def)) append([CAPACITY_FIELD]);
     if (def.instrument) append(INSTRUMENT_FIELDS);
     if (def.inline) append(INLINE_FIELDS);
     for (const p of def.ports) {
@@ -937,6 +947,7 @@ window.PID = window.PID || {};
   }
 
   const Symbols = {
+    hasCapacity,
     STROKE,
     PAPER,
     FONT,
