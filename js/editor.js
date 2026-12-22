@@ -28,7 +28,9 @@
   const FIT_MARGIN = 28;           // screen px around the paper on zoom-to-fit
   const DRAG_PX = 3;               // press -> drag threshold (screen px); touch uses DRAG_PX_TOUCH
   const DRAG_PX_TOUCH = 8;
-  const HOLD_MS = 450;             // press and hold this long without moving: hand (pan) mode for that drag
+  const HOLD_MS = 450;             // press and hold this long (nearly) still: switch to the Hand (pan) tool
+  const HOLD_SLOP = 8;             // a held mouse may wobble this far (screen px); touch uses HOLD_SLOP_TOUCH
+  const HOLD_SLOP_TOUCH = 14;
   const MAGNET_PX = 8;             // port / free pipe end magnet radius (screen px)
   const ALIGN_PX = 6;              // smart alignment guides (screen px)
   const PORT_SNAP_PX = 10;         // Editor.snap(): port radius
@@ -811,7 +813,7 @@
   function endGesture() {
     st.gesture = null;
     if (st.svg) st.svg.classList.remove('gesturing', 'hand-pan');
-    hideHandBadge();
+    if (!(st.toolName === 'pan' && st.toolOpts && st.toolOpts.fromHold)) hideHandBadge();
     document.body.classList.remove('pid-dragging');
     clearLayer(ov('guides'));
     clearLayer(ov('marquee'));
@@ -1419,8 +1421,23 @@
 
   const PanTool = {
     cursor: 'grab',
-    hint: 'Drag to pan · Ctrl+wheel or pinch to zoom · Esc returns to Select',
-    pointerDown(ev) { beginGesture(panGesture(ev)); },
+    hint: () => (st.toolOpts && st.toolOpts.fromHold
+      ? 'Hand: drag to move the drawing · click without dragging or press Esc to go back to Select'
+      : 'Drag to pan · Ctrl+wheel or pinch to zoom · Esc returns to Select'),
+    activate(opts) { if (opts && opts.fromHold) showHandBadge(st.lastClient); },
+    deactivate() { hideHandBadge(); },
+    pointerDown(ev) {
+      const g = panGesture(ev);
+      const sx = ev.clientX, sy = ev.clientY, thr = ev.pointerType === 'touch' ? DRAG_PX_TOUCH : DRAG_PX;
+      // Hand entered by press-and-hold: a click without dragging returns to Select
+      if (st.toolOpts && st.toolOpts.fromHold) {
+        g.hand = true;
+        g.up = e => { if (Math.hypot(e.clientX - sx, e.clientY - sy) < thr) setTool('select'); };
+      }
+      beginGesture(g);
+    },
+    pointerMove(ev) { if (st.toolOpts && st.toolOpts.fromHold) showHandBadge({ x: ev.clientX, y: ev.clientY }); },
+    pointerLeave() { if (st.toolOpts && st.toolOpts.fromHold) hideHandBadge(); },
     keyDown(ev) {
       if (ev.key === 'Escape') { setTool('select'); return true; }
       return false;
@@ -1461,20 +1478,19 @@
   function armHold(ev) {
     clearHold();
     if (st.toolName !== 'select' || ev.button !== 0 || st.pointers.size !== 1) return;
-    const thr = ev.pointerType === 'touch' ? DRAG_PX_TOUCH : DRAG_PX;
+    const thr = ev.pointerType === 'touch' ? HOLD_SLOP_TOUCH : HOLD_SLOP;
     const h = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, thr, type: ev.pointerType };
     h.timer = setTimeout(() => {
       if (st.hold !== h || !st.pointers.has(h.id) || st.pinch) return;
       st.hold = null;
-      cancelGesture(); // the pending press (nothing moved yet, so nothing to undo)
       const at = st.lastClient || { x: h.x, y: h.y };
+      // Hand tool stays on after release; setTool cancels the pending press (a small wobble-drag is restored)
+      setTool('pan', { fromHold: true });
       const g = panGesture({ clientX: at.x, clientY: at.y });
-      g.cursor = 'grab';
       g.hand = true;
       beginGesture(g);
       if (st.svg) st.svg.classList.add('hand-pan');
       showHandBadge(at);
-      setStatus('Hand: drag to move the drawing · release to go back to Select');
       if (h.type === 'touch' && navigator.vibrate) { try { navigator.vibrate(12); } catch (e) { /* ignore */ } }
     }, HOLD_MS);
     st.hold = h;
@@ -1497,6 +1513,7 @@
   function moveHandBadge(at) {
     const b = st.handBadge;
     if (!b || !st.wrap || !at) return;
+    b.classList.add('on');
     const r = st.wrap.getBoundingClientRect();
     b.style.transform = `translate(${Math.round(at.x - r.left - 21)}px, ${Math.round(at.y - r.top - 21)}px)`;
   }
