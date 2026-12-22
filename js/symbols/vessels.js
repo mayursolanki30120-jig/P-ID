@@ -773,6 +773,36 @@
       ],
     },
     {
+      // Agitated Nutsch Filter Dryer: jacketed vessel, filter plate near the flat bottom, height-adjustable
+      // agitator (raise/lower arrow), filtrate out through the bottom plenum, side cake discharge.
+      id: 'filter.anfd', name: 'Agitated Nutsch Filter Dryer', tagPrefix: 'F',
+      keywords: ['anfd', 'nutsch', 'nutsche', 'nutsch filter', 'agitated nutsch filter dryer', 'filter dryer', 'filter drier',
+        'agitated filter', 'pharma filter', 'cake wash', 'vacuum dryer'],
+      legend: 'Agitated Nutsch filter dryer', w: 120, h: 160,
+      fields: [JACKET_FIELD],
+      ports: [port('feed', 40, 0, 'N'), port('vent', 80, 0, 'N'), port('jacketOut', 120, 60, 'E'), port('jacketIn', 0, 90, 'W'),
+        port('discharge', 120, 110, 'E'), port('filtrate', 60, 160, 'S'), sig('power', 60, 0, 'N')],
+      shapes: [
+        rect(12, 55, 96, 45, { fill: 'paper', when: 'jacket' }),
+        stub(12, 90, 0, 90, { when: 'jacket' }), stub(108, 60, 120, 60, { when: 'jacket' }),
+        stub(20, 90, 0, 90, { when: '!jacket' }), stub(100, 60, 120, 60, { when: '!jacket' }),
+        stub(100, 110, 120, 110),
+        stub(40, headTopY(20, 100, 30, 15, 40), 40, 0), stub(80, headTopY(20, 100, 30, 15, 80), 80, 0),
+        path('M20 45 A40 15 0 0 1 100 45 V130 L68 142 H52 L20 130 Z', PAPER),
+        // filter plate + filter medium
+        line(20, 120, 100, 120, { sw: SEC }),
+        line(20, 124, 100, 124, { sw: FINE, dash: 'dashed' }),
+        // agitator: shaft + plough blade just above the cake
+        line(60, 22, 60, 113, { sw: SEC }),
+        polyline([[27, 104], [31, 113], [89, 113], [93, 104]], { sw: SEC }),
+        // raise / lower indicator
+        line(74, 76, 74, 92, { sw: FINE }), arrowHead(74, 72, -90, 5, 2.2), arrowHead(74, 96, 90, 5, 2.2),
+        ...motor(60, 12),
+        line(60, 0, 60, 2, { sw: FINE }),
+        stub(60, 142, 60, 160),
+      ],
+    },
+    {
       id: 'scrubber', name: 'Scrubber',
       keywords: ['scrubber', 'wet scrubber', 'gas scrubber', 'absorber', 'packed tower', 'spray tower', 'washer', 'smoke abatement'],
       legend: 'Scrubber', w: 60, h: 180,
