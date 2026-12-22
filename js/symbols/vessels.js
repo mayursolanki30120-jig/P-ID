@@ -126,7 +126,8 @@
   const JACKET_FIELD = { key: 'jacket', label: 'Jacket', type: 'checkbox', default: true };
   const IMPELLER_FIELD = {
     key: 'impeller', label: 'Impeller', type: 'select', default: 'turbine',
-    options: [['turbine', 'Turbine'], ['propeller', 'Propeller'], ['paddle', 'Paddle'], ['anchor', 'Anchor'], ['none', 'None']],
+    options: [['turbine', 'Turbine'], ['gasinducing', 'Gas-inducing turbine'], ['propeller', 'Propeller'], ['paddle', 'Paddle'],
+      ['anchor', 'Anchor'], ['none', 'None']],
   };
 
   /** Agitator: shaft from yTop down to the impeller at yImp (half width hw); the anchor variant sits at yAnchor. */
@@ -145,6 +146,21 @@
         sx({ sw: SEC, fill: 'paper' }, W('impeller=propeller'))),
       // paddle: flat blade
       rect(cx - hw, yImp - 2.5, 2 * hw, 5, sx({ sw: SEC, fill: 'paper' }, W('impeller=paddle'))),
+      // gas-inducing (self-aspirating) turbine: hollow shaft drawing gas from the headspace through inlet holes,
+      // hollow rotor dispersing it as bubbles at the blade tips
+      line(cx - 2, yTop, cx - 2, yImp - 4, sx({ sw: SEC }, W('impeller=gasinducing'))),
+      line(cx + 2, yTop, cx + 2, yImp - 4, sx({ sw: SEC }, W('impeller=gasinducing'))),
+      polyline([[cx - 7, yTop + 27], [cx - 2.6, yTop + 30]], sx({ sw: FINE }, W('impeller=gasinducing'))),
+      polyline([[cx + 7, yTop + 27], [cx + 2.6, yTop + 30]], sx({ sw: FINE }, W('impeller=gasinducing'))),
+      arrowHead(cx - 2.6, yTop + 30, 34, 3.5, 1.6, W('impeller=gasinducing')),
+      arrowHead(cx + 2.6, yTop + 30, 146, 3.5, 1.6, W('impeller=gasinducing')),
+      rect(cx - hw, yImp - 4, 2 * hw, 8, sx({ sw: SEC, fill: 'paper' }, W('impeller=gasinducing'))),
+      line(cx - hw + 3, yImp, cx + hw - 3, yImp, sx({ sw: FINE, dash: 'dashed' }, W('impeller=gasinducing'))),
+      ...[-1, 1].flatMap(sg => [
+        circle(r2(cx + sg * (hw + 3.5)), yImp - 1, 1.6, sx({ sw: FINE }, W('impeller=gasinducing'))),
+        circle(r2(cx + sg * (hw + 6.5)), yImp - 6, 2, sx({ sw: FINE }, W('impeller=gasinducing'))),
+        circle(r2(cx + sg * (hw + 3)), yImp - 11, 1.4, sx({ sw: FINE }, W('impeller=gasinducing'))),
+      ]),
       // anchor: U following the bottom head
       path(`M${cx - hw} ${yAnchor - anchorH} V${yAnchor - 6} Q${cx - hw} ${yAnchor} ${cx - hw + 6} ${yAnchor} ` +
         `H${cx + hw - 6} Q${cx + hw} ${yAnchor} ${cx + hw} ${yAnchor - 6} V${yAnchor - anchorH}`,
