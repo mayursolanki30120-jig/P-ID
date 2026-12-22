@@ -259,3 +259,12 @@ body.pid-dragging, body.pid-dragging * { user-select: none !important; -webkit-u
 @media print {
   #layer-grid, #layer-overlay, #canvas-html-overlay { display: none !important; }
 }
+
+/* press-and-hold hand (pan) mode: large palm next to the pointer */
+.hand-badge {
+  position: absolute; left: 0; top: 0; z-index: 5; width: 42px; height: 42px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; pointer-events: none;
+  background: var(--accent, #2f6fe4); color: #1d2430; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+  opacity: 0; scale: 0.6; transition: opacity 0.12s ease, scale 0.12s ease;
+}
+.hand-badge.on { opacity: 0.92; scale: 1; }
