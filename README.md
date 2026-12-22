@@ -715,8 +715,14 @@ pressure–temperature limits and a valve code per valve type.
 - Select a line: the **Piping class** section takes its **design pressure**, **design temperature** and **minimum design
   temperature**, and says at once whether they are within the class limits. The line list uses these values (and the
   hydrotest pressure, 1.5 × design) in place of the equipment's.
+- **Wall thickness** (ASME B31.3 §304.1.2, eq. 3a): with a size and design pressure, the section shows the wall the
+  line needs — pressure thickness plus corrosion allowance, divided by (1 − mill tolerance) — against the class's
+  schedule, for example *Wall: 2.47 mm needed · Sch 40 = 6.02 mm ✓*. Hover it for the formula and the stress used. The
+  starter steel classes carry **typical allowable stresses** after B31.3 Table A-1 (A106 Gr. B, A312 TP316); check them
+  against your edition. Classes without a stress table (PVC, hygienic tube) are not checked, and neither are lines above
+  482 °C or with a schedule outside the pipe table — the app never guesses one.
 - Select a valve: the section shows its class and **valve code** (for example `GA-A1` for a gate valve in A1).
-- **Check** (`Alt+K`) adds four rules: *design conditions above class rating* (error), *spec break not shown* (two
+- **Check** (`Alt+K`) adds five rules: *design conditions above class rating* (error), *pipe wall too thin* (error), *spec break not shown* (two
   classes meet at a valve, fitting or branch without a Spec Break symbol), *piping class not defined* (with a one-click
   fix when a starter class has that code) and *valve type not in piping class*.
 

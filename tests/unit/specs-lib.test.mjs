@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadPID, near } from '../helpers/load.mjs';
 
-const L = loadPID('js/specs-lib.js').SpecLib;
+const PIDX = loadPID('js/procdata-lib.js', 'js/specs-lib.js');
+const L = PIDX.SpecLib, C = PIDX.ProcCalc;
 const plain = v => JSON.parse(JSON.stringify(v));
 const A1 = L.starter('a1');
 
@@ -81,4 +82,37 @@ test('summary names the ambient rating and the temperature range', () => {
   assert.equal(L.summary(A1), 'A1 · Carbon steel 150# · max 19.6 barg @ 38 °C · -29…425 °C');
   assert.equal(L.find([A1], 'a1'), A1);
   assert.equal(L.find([A1], ''), null);
+});
+
+/* ---------- wall thickness, ASME B31.3 §304.1.2 eq. (3a) ---------- */
+test('wall thickness: 6" A106 B at 500 psig / 500 °F gives t = 0.0867 in (hand calculation in US units)', () => {
+  // t = P·D / 2(SE + PY) = 500 × 6.625 / (2 × (18 900 + 0.4 × 500)) = 0.08671 in; S(500 °F) = 18.9 ksi
+  const cls = L.normalizeClass({ code: 'T', sch: '40', ca: 0, stress: L.STRESS_CS });
+  const w = L.wallCheck(cls, C.sizeByNps(6), { P: 500 / 14.5038, T: 260 });
+  near(w.t / 25.4, 0.08671, 0.003, 't in inches');
+  near(w.S, 130.3, 1e-9, 'S at 260 °C');
+  assert.equal(w.ok, true);
+});
+
+test('wall thickness: 4" Sch 40 in A1 at 20 barg needs 2.66 mm nominal', () => {
+  // t = 2 × 114.3 / (2 × (137.9 + 0.8)) = 0.8241; + 1.5 CA = 2.3241; / 0.875 = 2.6561 mm < 6.02 mm
+  const w = L.wallCheck(A1, C.sizeByNps(4), { P: 20, T: 38 });
+  near(w.t, 0.8241, 1e-3, 't');
+  near(w.tc, 2.3241, 1e-3, 't + c');
+  near(w.tNom, 2.6561, 1e-3, 'nominal');
+  assert.equal(w.have, 6.02);
+  assert.equal(w.ok, true);
+  assert.equal(w.thick, false);
+});
+
+test('wall thickness: a thin schedule with corrosion allowance fails, and unknowns are not guessed', () => {
+  const thin = L.normalizeClass({ code: 'X', sch: '10S', ca: 3, stress: L.STRESS_CS });
+  const w = L.wallCheck(thin, C.sizeByNps(24), { P: 19, T: 38 });
+  // t = 1.9 × 610 / (2 × (137.9 + 0.76)) = 4.18; + 3 = 7.18; / 0.875 = 8.20 mm > 6.35 mm
+  near(w.tNom, 8.20, 0.01, 'nominal');
+  assert.equal(w.ok, false);
+  assert.equal(L.wallCheck(L.starter('P1'), C.sizeByNps(2), { P: 5 }).ok, null, 'no stresses for PVC');
+  assert.equal(L.wallCheck(L.normalizeClass({ code: 'Y', sch: '30', stress: L.STRESS_CS }), C.sizeByNps(4), { P: 5 }).ok, null, 'unknown schedule');
+  assert.equal(L.wallCheck(A1, C.sizeByNps(4), { T: 100 }).ok, null, 'no pressure');
+  assert.equal(L.wallCheck(A1, C.sizeByNps(4), { P: 5, T: 500 }).ok, null, 'above 482 °C');
 });

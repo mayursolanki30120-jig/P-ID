@@ -153,6 +153,27 @@
       },
     },
     {
+      id: 'spec.wall', title: 'Pipe wall too thin', severity: 'error',
+      description: 'Lines whose class schedule is thinner than the wall needed for the design pressure (ASME B31.3 §304.1.2, with corrosion allowance and mill tolerance).',
+      check(ctx, add) {
+        const doc = ctx.doc;
+        const groups = new Map();
+        for (const p of ctx.pipes) {
+          if (!isProcPipe(p)) continue;
+          const cls = get(doc, specOf(p));
+          const w = cls && wallFor(doc, p, cls);
+          if (!w || w.ok !== false) continue;
+          const k = `${p.lineNo || p.id}|${L.norm(cls.code)}|${w.nps}|${designOf(p).P}|${designOf(p).T}`;
+          if (!groups.has(k)) groups.set(k, { p, w, cls, ids: [] });
+          groups.get(k).ids.push(p.id);
+        }
+        for (const { p, w, cls, ids } of groups.values()) {
+          add({ items: ids, key: `${L.norm(cls.code)}|${w.nps}`, data: { tNom: w.tNom },
+            message: `${p.lineNo ? `Line ${p.lineNo}: ` : ''}${w.nps}" Sch ${w.sch} (${fmt2(w.have)} mm) is thinner than the ${fmt2(w.tNom)} mm needed in class ${cls.code}` });
+        }
+      },
+    },
+    {
       id: 'spec.valve', title: 'Valve type not in piping class', severity: 'info',
       description: 'Valves whose type (gate, ball, diaphragm …) has no valve code in the piping class of their line.',
       check(ctx, add) {
@@ -167,6 +188,15 @@
       },
     },
   ];
+
+  const fmt2 = v => (Math.round(v * 100) / 100).toFixed(2);
+  /** Wall check of a line in a class (null when the line has no parsable size). */
+  function wallFor(doc, pipe, cls) {
+    const C = PID.ProcCalc;
+    const size = C && C.parseSize ? C.parseSize(str(propsOf(pipe).size), units(doc)) : null;
+    if (!size) return null;
+    return L.wallCheck(cls, size, designOf(pipe));
+  }
 
   /** Project class of the line an in-line component sits in (first attached process line with a known class). */
   function classOfComp(ctx, c, doc) {
@@ -189,6 +219,7 @@
         'spec.unknown': { cat: 'standards', sev: 'low', why: 'A class code that is not defined cannot be checked and will not reach the material take-off.', fix: 'Define the class or correct the code.' },
         'spec.rating': { cat: 'safety', sev: 'high', why: 'Piping used above its class rating can leak or rupture.', fix: 'Choose a higher-rated class or lower the design conditions.' },
         'spec.break': { cat: 'standards', sev: 'medium', why: 'Without a spec break the boundary between two piping classes is unclear to construction and inspection.', fix: 'Insert a Spec Break symbol where the class changes.' },
+        'spec.wall': { cat: 'safety', sev: 'high', why: 'A pipe wall thinner than the pressure design thickness can burst.', fix: 'Use a heavier schedule (or a class that specifies one) or lower the design pressure.' },
         'spec.valve': { cat: 'standards', sev: 'low', why: 'A valve type the class does not list has no approved valve code to buy.', fix: 'Use a valve type from the class or add the valve to the class.' },
       });
     }
@@ -251,6 +282,12 @@
       const issues = L.checkDesign(cls, designOf(p));
       if (issues.length) for (const is of issues) status.append(el('div', { class: is.sev === 'error' ? 'spec-err' : 'spec-warn' }, is.text));
       else if (hasDesign(designOf(p))) status.append(el('div', { class: 'spec-ok' }, 'Design conditions within the class limits'));
+      const w = wallFor(d, p, cls);
+      if (w && w.ok !== null) {
+        status.append(el('div', { class: w.ok ? 'spec-ok' : 'spec-err', 'data-wall': w.ok ? 'ok' : 'thin', title: `B31.3 eq. 3a: t = P·D / 2(SE + PY) = ${fmt2(w.t)} mm with S = ${PID.fmt(w.S, 3)} MPa, E = ${w.E}; + CA ${w.c} mm; ÷ (1 − ${w.millTol} % mill tolerance)` },
+          `Wall: ${fmt2(w.tNom)} mm needed (incl. CA, mill tol.) · Sch ${w.sch} = ${fmt2(w.have)} mm ${w.ok ? '✓' : '— too thin'}`));
+        if (w.thick) status.append(el('div', { class: 'spec-warn' }, 't ≥ D/6: thick-wall pipe, the simple formula does not apply'));
+      } else if (w && hasDesign(designOf(p)) && w.reason !== 'no design pressure') status.append(el('div', { class: 'dim' }, `Wall not checked: ${w.reason}`));
     };
     h.bind({ sync });
     sync();
@@ -306,7 +343,8 @@
   const FIELDS = [
     ['code', 'Code', 'A1'], ['name', 'Name', 'Carbon steel 150#'], ['rating', 'Rating', '150# / PN16'], ['material', 'Material', 'A106 Gr. B'],
     ['sch', 'Schedule', '40'], ['ca', 'Corrosion allowance (mm)', '1.5'], ['ends', 'End connections', 'RF flanged'], ['service', 'Service', 'General process'],
-    ['tMin', 'Min. temperature (°C)', '-29'], ['tMax', 'Max. temperature (°C)', '425'], ['notes', 'Notes', ''],
+    ['tMin', 'Min. temperature (°C)', '-29'], ['tMax', 'Max. temperature (°C)', '425'], ['E', 'Weld joint factor E', '1'],
+    ['millTol', 'Mill tolerance (%)', '12.5'], ['notes', 'Notes', ''],
   ];
 
   function editClass(doc, cls, onSave) {
@@ -320,6 +358,8 @@
     });
     const pt = el('textarea', { class: 'input input-sm mono', rows: 8, 'data-field': 'pt', 'aria-label': 'Pressure–temperature limits', placeholder: '-29, 19.6\n38, 19.6\n200, 13.8' });
     pt.value = ptToText(c.pt);
+    const stress = el('textarea', { class: 'input input-sm mono', rows: 5, 'data-field': 'stress', 'aria-label': 'Allowable stress', placeholder: '-29, 137.9\n204, 137.9\n316, 119.3' });
+    stress.value = ptToText(c.stress);
     const valveInputs = {};
     const valves = Object.keys(L.VALVE_TYPES).map(t => {
       const i = el('input', { class: 'input input-sm mono', type: 'text', value: str(c.valves && c.valves[t]), 'data-valve': t, 'aria-label': `${L.VALVE_TYPES[t].name} valve code` });
@@ -334,6 +374,7 @@
         el('div', { class: 'spec-cols' },
           el('label', { class: 'spec-field' }, el('span', null, 'Pressure–temperature limits: °C, barg per line'), pt),
           el('div', null, el('div', { class: 'spec-sub' }, 'Valve codes'), el('div', { class: 'spec-grid' }, valves))),
+        el('label', { class: 'spec-field spec-stress' }, el('span', null, 'Allowable stress for the wall check (B31.3 Table A-1): °C, MPa per line — empty skips the check'), stress),
         err,
       ],
       buttons: [{ label: 'Cancel' }, {
@@ -343,6 +384,9 @@
           const p = textToPt(pt.value);
           if (p.error) { err.textContent = p.error; return false; }
           out.pt = p.pt;
+          const st = textToPt(stress.value);
+          if (st.error) { err.textContent = st.error.replace('pressure', 'stress'); return false; }
+          out.stress = st.pt;
           for (const t in valveInputs) if (valveInputs[t].value.trim()) out.valves[t] = valveInputs[t].value.trim();
           const n = L.normalizeClass(out);
           if (!n) { err.textContent = 'The class needs a code.'; return false; }
@@ -440,6 +484,6 @@
 
   PID.Specs = {
     init, settings, classes, get, resolve, adopt, saveClasses, setLineSpec, designOf, propsSection, openManager, datalistId,
-    RULES, DESIGN_KEYS, _textToPt: textToPt,
+    wallFor, RULES, DESIGN_KEYS, _textToPt: textToPt,
   };
 })(window.PID);

@@ -100,7 +100,7 @@ test('line panel: design fields, rating status and spec suggestions', async ({ p
   const p = sec.locator('input[data-pkey="prop:designP"]');
   await p.fill('12');
   await p.press('Enter');
-  await expect(sec.locator('.spec-ok')).toContainText('within the class limits');
+  await expect(sec.locator('.spec-ok', { hasText: 'within the class limits' })).toBeVisible();
   expect(await page.evaluate(i => PID.app.doc.get(i).props.designP, id)).toBe(12);
   // the Spec field offers the class codes
   const spec = page.locator('input[data-pkey="prop:spec"]');
@@ -166,5 +166,40 @@ test('class manager: add a starter, edit, rename (lines follow), export and impo
     buffer: Buffer.from(JSON.stringify({ classes: [{ code: 'B1', name: 'Company B1', pt: [[38, 40]] }, { code: 'D9', name: 'Duplex 600#', pt: [[38, 100]] }] })) });
   await expect(dlg.locator('.spec-row[data-code="D9"]')).toBeVisible();
   await expect(dlg.locator('.spec-row[data-code="B1"]')).toContainText('Company B1');
+  expect(errors).toEqual([]);
+});
+
+test('wall thickness: the panel shows the check, a too-thin schedule is an error in Check', async ({ page }) => {
+  const errors = collectErrors(page);
+  await openApp(page);
+  const id = await setup(page, { designP: 19, designT: 38 });
+  await page.evaluate(i => { PID.app.doc.update(i, { props: { size: '24"' } }); PID.app.doc.commit('size'); }, id);
+  await page.evaluate(i => PID.Editor.select([i]), id);
+  const sec = page.locator('section.pp-sec[data-sec="spec"]');
+  await expect(sec.locator('[data-wall="ok"]')).toContainText('Sch 40 = 17.48 mm');
+  // a class with a thin schedule and 3 mm corrosion allowance
+  await page.evaluate(i => {
+    const d = PID.app.doc;
+    PID.Specs.saveClasses(d, PID.Specs.classes(d).concat([{ code: 'X1', sch: '10S', ca: 3, stress: PID.SpecLib.STRESS_CS, pt: [[38, 20]] }]));
+    d.update(i, { props: { spec: 'X1' } });
+    d.commit('thin class');
+  }, id);
+  await expect(sec.locator('[data-wall="thin"]')).toContainText('8.20 mm needed');
+  const wall = (await specIssues(page)).filter(i => i.rule === 'spec.wall');
+  expect(wall).toHaveLength(1);
+  expect(wall[0].sev).toBe('error');
+  expect(wall[0].msg).toContain('24" Sch 10S (6.35 mm) is thinner than the 8.20 mm needed in class X1');
+  // the editor keeps the stress table and rejects a broken one
+  await page.evaluate(() => PID.Commands.run('proc.specs'));
+  await page.locator('.spec-row[data-code="X1"] [data-act="edit"]').click();
+  const ed = page.locator('.spec-edit-modal');
+  await expect(ed.locator('[data-field="stress"]')).toHaveValue(/^-29, 137.9\n/);
+  await ed.locator('[data-field="stress"]').fill('38 x');
+  await ed.getByRole('button', { name: 'Save' }).click();
+  await expect(ed.locator('.spec-err')).toContainText('Cannot read');
+  await ed.locator('[data-field="stress"]').fill('');
+  await ed.getByRole('button', { name: 'Save' }).click();
+  await expect(ed).toBeHidden();
+  expect((await specIssues(page)).filter(i => i.rule === 'spec.wall')).toEqual([]);
   expect(errors).toEqual([]);
 });

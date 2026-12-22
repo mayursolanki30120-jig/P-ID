@@ -667,3 +667,4 @@ th.sorted .rpt-arrow { opacity: 1; }
 .spec-field { display: grid; gap: 3px; font-size: 12px; color: var(--text-dim); }
 .spec-field textarea { resize: vertical; }
 .spec-edit-modal .spec-err { min-height: 1em; margin-top: 8px; }
+.spec-stress { margin-top: 12px; }
