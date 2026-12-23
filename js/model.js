@@ -164,6 +164,7 @@
     if (!isObj(it) || ITEM_TYPES.indexOf(it.type) < 0) return null;
     if (!it.id || typeof it.id !== 'string') it.id = PID.uid(ID_PREFIX[it.type]);
     it.locked = bool(it.locked);
+    if (!it.layer || typeof it.layer !== 'string') delete it.layer; // js/layers-lib.js: absent = automatic discipline layer
     if (it.color === undefined || it.color === '') it.color = null;
     switch (it.type) {
       case 'component': {
@@ -459,6 +460,7 @@
       this._index = new Map();
       this.dirty = false;
       this.rev = 0; // increments on every mutation (cheap change detection for caches)
+      this.fresh = new Set(); // ids added since the last commit: a layer lock does not hold them yet (js/layers-lib.js)
       this._setData(migrate(json === undefined || json === null ? defaultDoc() : json));
     }
 
@@ -517,10 +519,18 @@
         if (at === null) this.data.items.push(it);
         else this.data.items.splice(at++, 0, it);
         this._index.set(it.id, it);
+        this.fresh.add(it.id);
         added.push(it);
       }
       if (added.length) this._changed({ kind: 'add', ids: added.map(i => i.id) });
       return many ? added : (added[0] || null);
+    }
+
+    /** Add items that are new in the drawing: they go on the layer chosen under "New items go on" (js/layers-lib.js).
+     *  add() alone is for copies, for the pieces of a line that is cut and for whole drawings. */
+    addNew(itemOrItems) {
+      for (const it of [].concat(itemOrItems)) if (it) PID.LayerLib.onActive(it, this);
+      return this.add(itemOrItems);
     }
 
     /** Shallow-merge `patch` into an item (patch.props merged into props). Instrument tags are re-derived. */
@@ -633,6 +643,7 @@
       }
       this._setData(data);
       this.dirty = false;
+      this.fresh.clear();
       this.rev++;
       const e = { kind: 'reset', ids: [], reason };
       this.emit('change', e);
@@ -641,6 +652,19 @@
         PID.bus.emit('doc:loaded', { reason });
       }
       return this;
+    }
+
+    /** A point to come back to inside a step: `const back = doc.mark()`, and `back()` when a try has failed. What the step
+     *  changed before the mark is still to commit. load() alone would count it as recorded: the step would end without an
+     *  undo entry and without autosave. */
+    mark() {
+      const json = this.toJSON(), fresh = Array.from(this.fresh), pending = this.dirty && this._signature() !== this._committedSig;
+      return () => {
+        const sig = this._committedSig;
+        this.load(PID.clone(json), 'undo');
+        fresh.forEach(id => this.fresh.add(id));
+        if (pending) { this._committedSig = sig; this.dirty = true; }
+      };
     }
 
     /** Deep clone of the document incl. definitions of the custom symbols used by components. */
@@ -668,6 +692,7 @@
       if (!this.dirty) return false;
       if (this._forwarding()) PID.bus.emit('doc:precommit', { label }); // last chance to add to this undo step (js/tags.js)
       this.dirty = false;
+      this.fresh.clear();
       const sig = this._signature();
       if (sig === this._committedSig) return false;
       this._committedSig = sig;
@@ -770,6 +795,7 @@
         if (k === 'props') continue;
         if (!same(it[k], p[k])) { it[k] = p[k]; keys.push(k); }
       }
+      if (!it.layer) delete it.layer;
       if (isObj(p.props)) {
         if (!isObj(it.props)) it.props = {};
         let pc = false;

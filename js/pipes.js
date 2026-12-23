@@ -108,6 +108,8 @@
 
   // environment (all optional: the module also works headless for routing / model operations)
   const theDoc = () => (PID.Editor && PID.Editor.doc) || PID.app.doc || null;
+  /** Items that are drawn, i.e. not on a hidden layer: only those can be picked or snapped to. */
+  const shown = (d, list) => list.filter(it => !PID.LayerLib.isHidden(it, d));
   const px = n => (PID.Editor && typeof PID.Editor.px === 'function' ? PID.Editor.px(n) : n);
   const settings = d => (d && d.settings) || PID.Model.defaultSettings();
   const gridOf = d => (+settings(d).gridSize > 0 ? +settings(d).gridSize : 10);
@@ -507,7 +509,7 @@
     if (o.ports) {
       const r = px(o.portRadius);
       let best = null;
-      for (const it of d.components()) {
+      for (const it of shown(d, d.components())) {
         if (ex.has(it.id)) continue;
         for (const q of PID.Symbols.portsWorld(it, defOf(d, it))) {
           const dd = Math.hypot(q.x - p.x, q.y - p.y);
@@ -520,7 +522,7 @@
     if (o.pipes) {
       const r = px(o.pipeRadius);
       let best = null;
-      for (const it of d.pipes()) {
+      for (const it of shown(d, d.pipes())) {
         if (ex.has(it.id)) continue;
         for (let i = 1; i < it.points.length; i++) {
           const q = G.distToSegment(p, it.points[i - 1], it.points[i]);
@@ -556,7 +558,7 @@
     if (!world) return;
     const pad = px(NEAR_PX);
     const conns = opts.conns || connectedPorts(d);
-    for (const c of d.components()) {
+    for (const c of shown(d, d.components())) {
       if (opts.skip && opts.skip.has(c.id)) continue;
       const b = PID.Symbols.bboxWorld(c, defOf(d, c));
       if (world.x < b.x - pad || world.x > b.x + b.w + pad || world.y < b.y - pad || world.y > b.y + b.h + pad) continue;
@@ -785,7 +787,7 @@
     if (!T.active || !d || !e || !e.view || e.view.zoom < ALL_PORTS_ZOOM) return;
     const vb = typeof e.visibleBounds === 'function' ? G.expandBox(e.visibleBounds(), 40) : null;
     const conns = connectedPorts(d);
-    for (const c of d.components()) {
+    for (const c of shown(d, d.components())) {
       const def = defOf(d, c);
       if (vb && !G.boxesIntersect(vb, PID.Symbols.bboxWorld(c, def))) continue;
       for (const p of PID.Symbols.portsWorld(c, def)) portMarker(g, p.x, p.y, px(2.6), `static${conns.has(`${c.id}|${p.id}`) ? ' connected' : ''}`);
@@ -832,7 +834,7 @@
       return null;
     }
     const lt = currentType();
-    const item = d.add(PID.Model.pipe(pts, lt, { from, to, arrow: defaultArrow(lt) }));
+    const item = d.addNew(PID.Model.pipe(pts, lt, { from, to, arrow: defaultArrow(lt) }));
     if (!item) return null;
     d.commit(`Draw ${lineTypeName(lt)}`);
     const back = T.returnTo;
@@ -1089,7 +1091,7 @@
     const d = theDoc();
     const p = d && handleCache.pipeId ? d.get(handleCache.pipeId) : null;
     const sel = e && Array.isArray(e.selection) ? e.selection : [];
-    const wanted = !!p && !p.locked && e && (e.tool === 'select' || e.tool === 'pan') && sel.length === 1 && sel[0] === p.id;
+    const wanted = !!p && !PID.isLocked(p) && e && (e.tool === 'select' || e.tool === 'pan') && sel.length === 1 && sel[0] === p.id;
     if (!wanted) {
       el.remove();
       handleCache = { key: '', el: null, pipeId: null };
@@ -1254,12 +1256,13 @@
   function beginHandleDrag(pipeId, handle, ctx0) {
     const d = theDoc();
     const pipe = d && d.get(pipeId);
-    if (!pipe || pipe.type !== 'pipe' || pipe.locked) return null;
+    if (!pipe || pipe.type !== 'pipe' || PID.isLocked(pipe)) return null;
     const m = /^(v|s|end):(\d+)$/.exec(String(handle || ''));
     if (!m) return null;
     let kind = m[1];
     let idx = +m[2];
     const orig = { points: pipe.points.map(cp), from: cloneConn(pipe.from), to: cloneConn(pipe.to) };
+    const branches = withBranches(d, [pipeId]).filter(id => id !== pipeId).map(id => ({ id, patch: { points: d.get(id).points.map(cp) } }));
     const n = orig.points.length;
     if (kind === 'v' && (idx <= 0 || idx >= n - 1)) { kind = 'end'; idx = idx <= 0 ? 0 : 1; }
     if (kind === 's' && (idx < 0 || idx >= n - 1)) return null;
@@ -1322,7 +1325,8 @@
         if (!cur) return;
         if (!moved) return;
         const pts = tidy(cur.points);
-        if (pts.length < 2 || polyLen(pts) < 0.5) { drag.cancel(); return; }
+        const back = ptsKey(pts) === ptsKey(orig.points) && connKey(cur.from) === connKey(orig.from) && connKey(cur.to) === connKey(orig.to);
+        if (back || pts.length < 2 || polyLen(pts) < 0.5) { drag.cancel(); return; }
         d.update(pipeId, { points: pts });
         let label = 'Edit pipe';
         if (kind === 'end') {
@@ -1334,7 +1338,7 @@
       },
       cancel() {
         clearG(layer());
-        if (d.get(pipeId)) d.update(pipeId, { points: orig.points.map(cp), from: cloneConn(orig.from), to: cloneConn(orig.to) });
+        if (d.get(pipeId)) d.updateMany([{ id: pipeId, patch: { points: orig.points.map(cp), from: cloneConn(orig.from), to: cloneConn(orig.to) } }].concat(branches));
       },
     };
     return drag;
@@ -1345,7 +1349,7 @@
   function onDblClick(pipeId, ctx) {
     const d = theDoc();
     const pipe = d && d.get(pipeId);
-    if (!pipe || pipe.type !== 'pipe' || pipe.locked || !ctx) return false;
+    if (!pipe || pipe.type !== 'pipe' || PID.isLocked(pipe) || !ctx) return false;
     const t = ctx.target || {};
     if (t.kind === 'handle') {
       const m = /^(v|s|end):(\d+)$/.exec(String(t.handle || ''));
@@ -1442,15 +1446,17 @@
    * Follow-on-move: connected pipes follow moved / rotated components (no commit; called every frame)
    * ============================================================================================================== */
 
-  // pipeId -> {base: points at the start of the current gesture, out: key of what we last wrote}
+  // pipeId -> {base: points at the start of the current step, out: key of what we last wrote, ends: which ends have moved}
   const followCache = new Map();
-  function followBase(p) {
+  function followBase(d, p, atA, atB) {
     const cur = ptsKey(p.points);
     let c = followCache.get(p.id);
-    if (!c || c.out !== cur) {
-      c = { base: p.points.map(cp), out: cur };
+    // an end that moved before and hangs on nothing now stays where it is: start from the line as it is
+    if (!c || c.out !== cur || (c.ends[0] && !portOf(d, p.from)) || (c.ends[1] && !portOf(d, p.to))) {
+      c = { base: p.points.map(cp), out: cur, ends: [false, false] };
       followCache.set(p.id, c);
     }
+    c.ends = [c.ends[0] || atA, c.ends[1] || atB];
     return c;
   }
 
@@ -1557,11 +1563,12 @@
     const patches = [];
     for (const p of d.pipes()) {
       if (skip.has(p.id) || p.locked) continue;
-      const atA = !!(p.from && !isTee(p.from) && moved.has(p.from.item));
-      const atB = !!(p.to && !isTee(p.to) && moved.has(p.to.item));
+      let atA = !!(p.from && !isTee(p.from) && moved.has(p.from.item));
+      let atB = !!(p.to && !isTee(p.to) && moved.has(p.to.item));
       if (!atA && !atB) continue;
-      const c = followBase(p);
+      const c = followBase(d, p, atA, atB);
       const base = c.base;
+      [atA, atB] = c.ends; // the other end as well when it moved earlier in this step
       let pts = null;
       if (atA && atB) {
         // both ends on moved components: a pure translation keeps the shape
@@ -1590,6 +1597,16 @@
   /* ================================================================================================================
    * Tees: branches stay on the line they tee into when that line changes
    * ============================================================================================================== */
+
+  /** These lines and every line that tees into one of them, over any number of steps: all that syncTees may change. */
+  function withBranches(d, ids) {
+    const out = new Set(ids);
+    for (let n = -1; n !== out.size;) {
+      n = out.size;
+      for (const p of d.pipes()) if ([p.from, p.to].some(c => isTee(c) && out.has(c.item))) out.add(p.id);
+    }
+    return Array.from(out);
+  }
 
   let teeDepth = 0;
   let teeMute = 0;                 // > 0 while this module splits / merges lines and re-targets tees itself
@@ -1660,8 +1677,8 @@
   }
 
   /** Nearest pipe segment an inline component {symbol, x, y, rot?, id?} could be dropped onto:
-   *  {pipeId, seg, x, y, horizontal} | null. */
-  function findInlineTarget(c) {
+   *  {pipeId, seg, x, y, horizontal} | null. A locked line is never cut; {locked: true} looks for one of those only. */
+  function findInlineTarget(c, { locked = false } = {}) {
     const d = theDoc();
     if (!d || !c || !c.symbol) return null;
     const def = d.symbolDef(c);
@@ -1670,8 +1687,8 @@
     const tol = Math.max(12, px(12), 0.5 * L);
     const pt = [+c.x || 0, +c.y || 0];
     let best = null;
-    for (const p of d.pipes()) {
-      if (p.locked) continue;
+    for (const p of shown(d, d.pipes())) {
+      if (PID.isLocked(p, d) !== locked) continue;
       if (c.id && ((p.from && p.from.item === c.id) || (p.to && p.to.item === c.id))) continue;
       const pts = p.points;
       for (let i = 0; i < pts.length - 1; i++) {
@@ -1719,7 +1736,7 @@
     const d = theDoc();
     const comp = d && d.get(componentId);
     const pipe = target && d && d.get(target.pipeId);
-    if (!comp || comp.type !== 'component' || !pipe || pipe.type !== 'pipe' || pipe.locked) return false;
+    if (!comp || comp.type !== 'component' || !pipe || pipe.type !== 'pipe' || PID.isLocked(pipe, d)) return false;
     const def = d.symbolDef(comp);
     if (!def.inline || !def.ports || def.ports.length < 2) return false;
     const pts = pipe.points;
@@ -1789,11 +1806,11 @@
 
   /** Before inline components are deleted: join the two pipes on their in / out ports into one (settings.healOnDelete).
    *  No commit. Returns the ids of the pipes that were merged away. */
-  function beforeDelete(ids) {
+  function beforeDelete(ids, { quiet = false } = {}) {
     const d = theDoc();
     if (!d || !settings(d).healOnDelete) return [];
     const gone = toSet(ids);
-    const removed = [];
+    const removed = [], held = [];
     for (const id of gone) {
       const comp = compOf(d, id);
       if (!comp) continue;
@@ -1805,7 +1822,8 @@
       const ins = at(inId), outs = at(outId);
       if (ins.length !== 1 || outs.length !== 1) continue;
       const p1 = ins[0], p2 = outs[0];
-      if (p1.id === p2.id || gone.has(p1.id) || gone.has(p2.id) || p1.locked || p2.locked) continue;
+      if (p1.id === p2.id || gone.has(p1.id) || gone.has(p2.id)) continue;
+      if (PID.isLocked(p1, d) || PID.isLocked(p2, d)) { held.push(comp.tag || def.name); continue; }
       // orient: p1 runs into the in port, p2 runs out of the out port
       const n1 = orient(p1, 'to', id, inId), n2 = orient(p2, 'from', id, outId);
       const pts = tidy(n1.points.concat(n2.points));
@@ -1821,6 +1839,7 @@
       });
       removed.push(p2.id);
     }
+    if (held.length && !quiet && PID.UI) PID.UI.toast(`The line of ${held.slice(0, 3).join(', ')}${held.length > 3 ? ' …' : ''} is locked: its two ends stay open.`, { type: 'warn', timeout: 5000 });
     return removed;
   }
   /** A pipe's geometry oriented so that its end `key` ('to' | 'from') is the given component port. */
@@ -1916,7 +1935,7 @@
     let ids = null;
     if (args && typeof args === 'object') ids = Array.isArray(args.ids) ? args.ids : args.id ? [args.id] : null;
     if (!ids) ids = PID.Editor && Array.isArray(PID.Editor.selection) ? PID.Editor.selection : [];
-    return ids.map(id => d.get(id)).filter(p => p && p.type === 'pipe' && !p.locked);
+    return ids.map(id => d.get(id)).filter(p => p && p.type === 'pipe' && !PID.isLocked(p, d));
   }
   function runOn(args, fn, label) {
     const d = theDoc();
@@ -2021,7 +2040,7 @@
     tool: PipeTool,
 
     drawHandles, beginHandleDrag, onDblClick,
-    followComponents,
+    followComponents, withBranches,
     findInlineTarget, insertInline, highlightTarget,
     beforeDelete,
     reverse, reroute, straighten,

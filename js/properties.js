@@ -445,9 +445,15 @@
     return c;
   }
 
+  /** The colour that their layers give to these items, when it is the same for all (js/layers-lib.js), else null. */
+  function layerInk(ids) {
+    const states = PID.LayerLib.states(doc()), inks = new Set(ids.map(id => (states && states.get(id) || {}).color || null));
+    return inks.size === 1 ? Array.from(inks)[0] : null;
+  }
+
   /** Colour swatches + custom colour. o: {key, label, list, get -> value|undefined (mixed), set(value)} */
   function swatches(o) {
-    const list = o.list || INKS;
+    const list = o.list || INKS, ids = o.list ? null : currentIds();
     const box = el('div', { class: 'pp-swatches', role: 'group', 'aria-label': o.aria || null, 'data-pkey': o.key });
     const btns = list.map(sw => {
       const css = sw.css || sw.value || 'transparent';
@@ -475,6 +481,12 @@
       key: o.key,
       sync() {
         const v = o.get();
+        if (ids) { // no colour of its own: black, or the colour of the layer
+          const c = layerInk(ids), b = btns[0].btn, name = c ? 'Colour of the layer' : INKS[0].name;
+          b.style.setProperty('--sw', c || INKS[0].css);
+          b.title = name;
+          b.setAttribute('aria-label', name);
+        }
         let hit = false;
         for (const { btn, sw } of btns) {
           const on = v !== undefined && same(v || null, sw.value);
@@ -659,6 +671,35 @@
       el('label', { class: 'pp-label', for: target && target.id ? target.id : null, title: opts.tip || label }, label),
       el('div', { class: ['pp-ctl', opts.ctlCls] }, controls));
   }
+  /** Layer of the selected item(s): automatic by discipline, or one of the project's layers (js/layers-lib.js). */
+  function layerRow(get, set) {
+    const d = doc(), LL = PID.LayerLib, r = LL.rules(d), ids = currentIds(); // new rules rebuild the panel
+    const options = [{ value: '', label: 'Automatic' }].concat(LL.all(r).filter(l => LL.assignable(r, l.id)).map(l => ({ value: l.id, label: l.name })));
+    const known = v => (v && LL.assignable(r, v) ? v : '');
+    const sel = selectInput({ key: 'layer', label: 'Change layer', aria: 'Layer', options, get: () => { const v = get(); return v === undefined ? v : known(v); }, set: v => set(v || null) });
+    const note = hint('');
+    bind({
+      sync() {
+        const items = ids.map(id => d.get(id)).filter(Boolean), autos = LL.autoNames(d, items), states = LL.states(d);
+        sel.options[0].textContent = `Automatic${autos.length === 1 ? ` (${autos[0]})` : ''}`;
+        const n = states ? items.filter(it => (states.get(it.id) || {}).locked).length : 0;
+        note.hidden = !n;
+        note.textContent = `${items.length > 1 ? `${n} of ${items.length} are on a locked layer` : 'Its layer is locked'}: no moving, reshaping or deleting. Unlock the layer in View ▸ Layers.`;
+      },
+    }).sync();
+    return [row('Layer', sel), note];
+  }
+  /** Controls that move, turn or reshape an item: off while the item or its layer is locked. */
+  function unlockedOnly(box, locked) {
+    bind({
+      sync() {
+        const off = locked();
+        for (const c of box.querySelectorAll('input, select, button')) if (!c.classList.contains('pp-sec-toggle')) c.disabled = off;
+        box.title = off ? 'Locked. Unlock the item or its layer first.' : '';
+      },
+    }).sync();
+    return box;
+  }
   /** Row with a switch on the right. */
   function trow(label, sw, opts = {}) {
     const ctl = sw.ppControl;
@@ -822,7 +863,7 @@
 
   function onDocChange(e) {
     if (!e || !S.root) return;
-    if (e.kind === 'reset') { rebuild(); return; }
+    if (e.kind === 'reset' || (e.kind === 'settings' && e.keys && e.keys.indexOf('layers') >= 0)) { rebuild(); return; }
     const shown = S.target ? S.target.ids : [];
     const ids = e.ids || [];
     if (e.kind === 'remove' && ids.some(id => shown.indexOf(id) >= 0)) { rebuild(); return; }
@@ -1222,6 +1263,8 @@
     if (PID.Commands.isEnabled('edit.delete')) { PID.Commands.run('edit.delete'); return; }
     const d = doc();
     if (!d) return;
+    ids = ids.filter(id => d.has(id) && !PID.isLocked(d.get(id), d));
+    if (!ids.length) { toast('Locked items cannot be deleted. Unlock the item or its layer first.', 'warn'); return; }
     if (PID.Pipes && typeof PID.Pipes.beforeDelete === 'function') guard(() => PID.Pipes.beforeDelete(ids), 'heal');
     d.remove(ids);
     d.commit(ids.length === 1 ? 'Delete item' : `Delete ${ids.length} items`);
@@ -1236,7 +1279,8 @@
     const updProps = p => d.update(id, { props: p });
     const prop = (k, f) => { const p = cur().props || {}; return p[k] !== undefined ? p[k] : (f && f.default !== undefined ? f.default : ''); };
     const fieldDef = k => (def0.fields || []).find(f => f && f.key === k) || { key: k, label: k };
-    const move = patch => { upd(patch); follow([id]); };
+    const locked = () => PID.isLocked(cur(), d);
+    const move = patch => { if (locked()) return; upd(patch); follow([id]); };
     const parts = [];
 
     /* header */
@@ -1372,16 +1416,17 @@
     const scale = numberInput({ key: 'scale', label: 'Edit scale', aria: 'Scale', unit: '×', min: 0.25, max: 4, step: 0.25, decimals: 3, get: () => +cur().scale || 1, set: v => move({ scale: v }) });
     const px = numberInput({ key: 'x', label: 'Move', aria: 'X position', unit: 'mm', step: 1, decimals: 1, get: () => (+cur().x || 0) / MM, set: v => move({ x: PID.round(v * MM, 0.01) }) });
     const py = numberInput({ key: 'y', label: 'Move', aria: 'Y position', unit: 'mm', step: 1, decimals: 1, get: () => (+cur().y || 0) / MM, set: v => move({ y: PID.round(v * MM, 0.01) }) });
-    parts.push(section('transform', 'Transform', [
+    parts.push(unlockedOnly(section('transform', 'Transform', [
       row('Rotation', [iconBtn('rotate-ccw', 'Rotate 90° counter-clockwise', () => rotBy(-90), { key: 'rot.ccw' }), rot, iconBtn('rotate-cw', 'Rotate 90° clockwise', () => rotBy(90), { key: 'rot.cw' })], { ctlCls: 'pp-rot' }),
       row('Flip', [flipBtn('x', 'flip-h', 'Flip horizontally'), flipBtn('y', 'flip-v', 'Flip vertically')]),
       row('Scale', scale),
       row('Position', [el('span', { class: 'pp-axis' }, 'X'), px, el('span', { class: 'pp-axis' }, 'Y'), py], { ctlCls: 'pp-pair', tip: 'Centre of the symbol, in mm from the sheet origin' }),
-    ]));
+    ]), locked));
 
     /* appearance */
     parts.push(section('style', 'Appearance', [
       row('Colour', swatches({ key: 'color', label: 'Edit colour', get: () => cur().color || null, set: v => upd({ color: v }) })),
+      layerRow(() => cur().layer || '', v => upd({ layer: v })),
       trow('Locked', toggle({ key: 'locked', label: 'Toggle lock', get: () => !!cur().locked, set: v => upd({ locked: v }) }), { tip: 'Locked items cannot be moved or deleted on the sheet' }),
     ]));
 
@@ -1626,6 +1671,7 @@
       row('Label position', [auto, range], { ctlCls: 'pp-range-row', tip: 'Where the line number sits along the line' }),
       row('Colour', swatches({ key: 'color', label: 'Edit colour', get: () => cur().color || null, set: v => upd({ color: v }) })),
       row('Width', width, { tip: 'Override the line type width (empty = line type default)' }),
+      layerRow(() => cur().layer || '', v => upd({ layer: v })),
       trow('Locked', toggle({ key: 'locked', label: 'Toggle lock', get: () => !!cur().locked, set: v => upd({ locked: v }) })),
     ]));
 
@@ -1656,7 +1702,7 @@
       row('To', endLinkBox('to')),
       row('Length', length),
       el('div', { class: 'pp-actions' },
-        cmdBtn('pipe.reverse', 'compare', 'Reverse', { text: true, fallback: { enabled: () => true, run: () => reversePipe(d, id) } }),
+        cmdBtn('pipe.reverse', 'compare', 'Reverse', { text: true, fallback: { enabled: () => !PID.isLocked(cur(), d), run: () => reversePipe(d, id) } }),
         cmdBtn('pipe.reroute', 'refresh', 'Re-route', { text: true }),
         cmdBtn('pipe.straighten', 'minus', 'Straighten', { text: true })),
     ]));
@@ -1697,11 +1743,12 @@
         options: [['start', 'Align left'], ['middle', 'Centre'], ['end', 'Align right']].map(([v, tip]) => ({ value: v, svg: alignGlyph(v), tip })),
         get: () => cur().anchor || 'start', set: v => upd({ anchor: v }),
       })),
-      row('Rotation', [iconBtn('rotate-ccw', 'Rotate 90° counter-clockwise', () => rotBy(-90), { key: 'rot.ccw' }), rot, iconBtn('rotate-cw', 'Rotate 90° clockwise', () => rotBy(90), { key: 'rot.cw' })], { ctlCls: 'pp-rot' }),
+      unlockedOnly(row('Rotation', [iconBtn('rotate-ccw', 'Rotate 90° counter-clockwise', () => rotBy(-90), { key: 'rot.ccw' }), rot, iconBtn('rotate-cw', 'Rotate 90° clockwise', () => rotBy(90), { key: 'rot.cw' })], { ctlCls: 'pp-rot' }), () => PID.isLocked(cur(), d)),
       trow('Frame', toggle({ key: 'box', label: 'Toggle text frame', get: () => !!cur().box, set: v => upd({ box: v }) })),
     ]));
     parts.push(section('style', 'Appearance', [
       row('Colour', swatches({ key: 'color', label: 'Edit colour', get: () => cur().color || null, set: v => upd({ color: v }) })),
+      layerRow(() => cur().layer || '', v => upd({ layer: v })),
       trow('Locked', toggle({ key: 'locked', label: 'Toggle lock', get: () => !!cur().locked, set: v => upd({ locked: v }) })),
     ]));
     return parts;
@@ -1714,6 +1761,7 @@
     const cur = () => d.get(id) || item;
     const upd = patch => d.update(id, patch);
     const kind = item.shape;
+    const locked = () => PID.isLocked(cur(), d);
     const parts = [];
     parts.push(header({
       icon: kind === 'line' ? 'line' : kind === 'ellipse' ? 'ellipse' : 'rect',
@@ -1726,18 +1774,18 @@
     }));
     const dims = [];
     if (kind !== 'line') {
-      dims.push(row('Size', [
+      dims.push(unlockedOnly(row('Size', [
         el('span', { class: 'pp-axis' }, 'W'),
         numberInput({ key: 'w', label: 'Resize shape', aria: 'Width', unit: 'mm', min: 1, step: 1, decimals: 1, get: () => Math.abs(+cur().w || 0) / MM, set: v => upd({ w: PID.round(v * MM, 0.01) * Math.sign(+cur().w || 1) }) }),
         el('span', { class: 'pp-axis' }, 'H'),
         numberInput({ key: 'h', label: 'Resize shape', aria: 'Height', unit: 'mm', min: 1, step: 1, decimals: 1, get: () => Math.abs(+cur().h || 0) / MM, set: v => upd({ h: PID.round(v * MM, 0.01) * Math.sign(+cur().h || 1) }) }),
-      ], { ctlCls: 'pp-pair' }));
+      ], { ctlCls: 'pp-pair' }), locked));
     }
     parts.push(section('shape', 'Shape', [
-      row('Type', segmented({
+      unlockedOnly(row('Type', segmented({
         key: 'shape', label: 'Change shape type', options: [['rect', 'Rectangle'], ['ellipse', 'Ellipse'], ['line', 'Line']].map(([v, tip]) => ({ value: v, icon: v, tip })),
         get: () => cur().shape, set: v => upd({ shape: v }),
-      })),
+      })), locked),
       row('Line style', segmented({
         key: 'dash', label: 'Edit line style', cls: 'pp-seg-dash',
         options: [['', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['dashdot', 'Dash-dot']].map(([v, tip]) => ({ value: v, svg: dashGlyph(v), tip })),
@@ -1751,6 +1799,7 @@
     ]));
     parts.push(section('style', 'Appearance', [
       row('Colour', swatches({ key: 'color', label: 'Edit colour', get: () => cur().color || null, set: v => upd({ color: v }) })),
+      layerRow(() => cur().layer || '', v => upd({ layer: v })),
       trow('Locked', toggle({ key: 'locked', label: 'Toggle lock', get: () => !!cur().locked, set: v => upd({ locked: v }) })),
     ]));
     return parts;
@@ -1816,7 +1865,12 @@
     const isTable = item.kind === 'equipmentTable';
     const parts = [];
     // stream table / stream flag blocks (js/procdata-ui.js) have their own panel
-    if (PID.ProcUI && PID.ProcUI.blockPanel) { const own = guard(() => PID.ProcUI.blockPanel(d, item, { header, section, iconBtn, deleteItems }), 'process block'); if (own) return own; }
+    const layerAndLock = () => [layerRow(() => cur().layer || '', v => upd({ layer: v })),
+      trow('Locked', toggle({ key: 'locked', label: 'Toggle lock', get: () => !!cur().locked, set: v => upd({ locked: v }) }))];
+    if (PID.ProcUI && PID.ProcUI.blockPanel) {
+      const own = guard(() => PID.ProcUI.blockPanel(d, item, { header, section, iconBtn, deleteItems }), 'process block');
+      if (own) return own.concat(section('style', 'Appearance', layerAndLock()));
+    }
     parts.push(header({
       icon: isTable ? 'table' : 'note',
       actions: [iconBtn('trash', 'Delete block', () => deleteItems([id]), { key: 'block.delete', cls: 'danger' })],
@@ -1833,8 +1887,8 @@
     const kids = [row('Title', title)];
     if (isTable) kids.push(block('Equipment listed', equipmentPicker(d, id)));
     else kids.push(block('Text', textInput({ key: 'text', label: 'Edit note', aria: 'Note text', multiline: true, rows: 6, placeholder: '1. ALL DIMENSIONS IN MM.', get: () => cur().text, set: v => upd({ text: v }) })));
-    kids.push(row('Width', width, { tip: isTable ? 'Empty = fit the columns' : 'Empty = default width' }));
-    kids.push(trow('Locked', toggle({ key: 'locked', label: 'Toggle lock', get: () => !!cur().locked, set: v => upd({ locked: v }) })));
+    kids.push(unlockedOnly(row('Width', width, { tip: isTable ? 'Empty = fit the columns' : 'Empty = default width' }), () => PID.isLocked(cur(), d)));
+    kids.push(...layerAndLock());
     parts.push(section('block', isTable ? 'Equipment table' : 'Note', kids));
     parts.push(section('style', 'Appearance', [row('Colour', swatches({ key: 'color', label: 'Edit colour', get: () => cur().color || null, set: v => upd({ color: v }) }))]));
     return parts;
@@ -1882,6 +1936,7 @@
     const lockedState = () => { const list = items(); const n = list.filter(i => i.locked).length; return n === 0 ? false : n === list.length ? true : null; };
     parts.push(section('common', 'Common', [
       row('Colour', swatches({ key: 'color', label: 'Edit colour', get: () => common(it => it.color || null), set: v => updAll({ color: v }) })),
+      layerRow(() => common(it => it.layer || ''), v => updAll({ layer: v })),
       trow('Locked', toggle({ key: 'locked', label: 'Toggle lock', get: lockedState, set: v => updAll({ locked: v }) })),
     ]));
 

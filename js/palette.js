@@ -935,6 +935,7 @@
     const UI = PID.UI, el = UI.el;
     const d = doc();
     const uses = d ? d.components().filter(c => c.symbol === def.id) : [];
+    const free = uses.filter(c => !PID.isLocked(c, d)); // locked components stay on the drawing
     const removeChk = el('input', { type: 'checkbox', class: 'checkbox' });
     const body = el('div', { class: 'stack pal-del' },
       el('div', { class: 'row pal-del-head' },
@@ -947,8 +948,8 @@
         el('div', null,
           el('div', null, `It is used ${uses.length === 1 ? 'once' : uses.length + ' times'} in the current drawing.`),
           el('div', { class: 'dim small' }, 'Those components keep an embedded copy of the symbol unless you remove them.'))) : null,
-      uses.length ? el('label', { class: 'checkbox-label' }, removeChk,
-        el('span', null, `Also remove the ${uses.length === 1 ? 'component' : uses.length + ' components'} from this drawing`)) : null);
+      free.length ? el('label', { class: 'checkbox-label' }, removeChk,
+        el('span', null, `Also remove ${free.length === 1 ? 'the component' : `the ${free.length} components`} from this drawing${free.length < uses.length ? ` (${uses.length - free.length} locked ${uses.length - free.length === 1 ? 'stays' : 'stay'})` : ''}`)) : null);
     let ok = false;
     await new Promise(resolve => {
       UI.modal({
@@ -963,8 +964,12 @@
     if (!ok) return;
     const snapshot = PID.clone(PID.Symbols.get(def.id) || def);
     if (uses.length && d) {
+      if (d.data && d.data.customSymbols && typeof d.data.customSymbols === 'object' && !(removeChk.checked && free.length === uses.length)) {
+        // keep the drawing intact: the instances resolve to this embedded copy once the symbol leaves the registry
+        d.data.customSymbols[def.id] = PID.clone(snapshot);
+      }
       if (removeChk.checked) {
-        const ids = uses.map(u => u.id).filter(id => d.has(id));
+        const ids = free.map(u => u.id).filter(id => d.has(id));
         if (PID.Pipes && typeof PID.Pipes.beforeDelete === 'function') {
           try { PID.Pipes.beforeDelete(ids); } catch (e) { console.error('[PID.Palette] beforeDelete failed:', e); }
         }
@@ -972,9 +977,6 @@
         if (ed && Array.isArray(ed.selection) && ed.selection.some(id => ids.indexOf(id) >= 0) && typeof ed.clearSelection === 'function') ed.clearSelection();
         d.remove(ids);
         d.commit(`Delete ${def.name} components`);
-      } else if (d.data && d.data.customSymbols && typeof d.data.customSymbols === 'object') {
-        // keep the drawing intact: the instances resolve to this embedded copy once the symbol leaves the registry
-        d.data.customSymbols[def.id] = PID.clone(snapshot);
       }
     }
     PID.Symbols.removeCustom(def.id); // emits 'library:change' {action:'remove'}

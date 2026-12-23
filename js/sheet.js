@@ -465,10 +465,18 @@
     return i < 0 ? cats.length : i;
   };
 
+  /** The items that are printed: legend and equipment header explain the issued drawing, so they leave out the layers
+   *  that are hidden or do not print (js/layers-lib.js). */
+  function printedItems(doc) {
+    const items = (doc && doc.items) || [], LL = PID.LayerLib;
+    const states = LL && items.length ? LL.states(doc) : null;
+    return states ? items.filter(it => it && LL.isPrinted(states.get(it.id))) : items;
+  }
+
   /** Everything the legend shows, as plain data (also used as a change signature). */
   function legendData(doc) {
     const sh = sheetOf(doc);
-    const items = (doc && doc.items) || [];
+    const items = printedItems(doc);
     const lineSet = new Set();
     const valves = new Map(), equipment = new Map(), others = new Map(), instrStyles = new Map(), instrSyms = new Map();
     const fns = new Map();
@@ -737,7 +745,7 @@
   /** Equipment header groups: [{tag, desc, x}] sorted by x. Adjacent equipment of the same symbol type and tag prefix
    *  is combined ('P-100/101' + 'PUMPS'). */
   function headerData(doc) {
-    const items = (doc && doc.items) || [];
+    const items = printedItems(doc);
     const eq = [];
     for (const it of items) {
       if (!it || it.type !== 'component') continue;

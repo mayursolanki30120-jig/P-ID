@@ -89,3 +89,17 @@ test('multi-sheet structure: a damaged list is repaired, a missing one stays abs
   assert.ok(out.sheets.list.filter(e => e !== active).every(e => Array.isArray(e.items) && e.sheet));
   assert.equal(M.migrate(Object.assign({}, base, { sheets: 'broken' })).sheets, undefined);
 });
+
+test('a try that is taken back inside a step leaves the rest of the step to commit', () => {
+  const d = new PID.Doc(PID.Model.defaultDoc(), { silent: true });
+  d.commit('start');
+  const a = d.add(PID.Model.text(10, 10, 'A')), back = d.mark();
+  d.add(PID.Model.text(20, 20, 'B'));
+  back();
+  assert.deepEqual([d.items.length, d.fresh.has(a.id), d.commit('step')], [1, true, true]);
+  // nothing before the try: nothing to commit
+  const start = d.mark();
+  d.update(a.id, { x: 50 });
+  start();
+  assert.deepEqual([d.get(a.id).x, d.dirty, d.fresh.size, d.commit('nothing')], [10, false, 0, false]);
+});

@@ -21,6 +21,7 @@
   const UI = PID.UI;
   const bus = PID.bus;
   const G = PID.Geom;
+  const LL = PID.LayerLib;
   const S = (tag, attrs, kids) => PID.svg(tag, attrs, kids);
 
   const COL = { added: '#16a34a', removed: '#dc2626', changed: '#ea7a0c', moved: '#d97706' };
@@ -73,7 +74,7 @@
 
   const GRAPHIC = new Set(['x', 'y', 'rot', 'flipX', 'flipY', 'scale', 'points', 'labelDx', 'labelDy', 'labelPos', 'w', 'h',
     'anchor', 'showTag', 'showDesc', 'showLabel', 'color', 'width', 'arrow', 'box', 'bold', 'italic', 'dash', 'sw', 'fill']);
-  const IGNORE = new Set(['id', 'locked', 'type']);
+  const IGNORE = new Set(['id', 'locked', 'layer', 'type']);
   const KEY_LABELS = {
     tag: 'Tag', desc: 'Description', symbol: 'Symbol', lineNo: 'Line no.', lineType: 'Line type', text: 'Text', label: 'Label',
     title: 'Title', kind: 'Kind', from: 'From', to: 'To', rot: 'Rotation', flipX: 'Mirror', flipY: 'Flip', scale: 'Scale',
@@ -204,7 +205,21 @@
     return out;
   }
 
-  /** Compare two documents (Doc instances or JSON; single sheet each). Returns {changes, sheet, counts, A, B}. */
+  /** Items in both versions that only one of them prints, because a layer was switched or the item was put on another one.
+   *  The drawing did not change, but on paper they are new (on) or missing (off). */
+  function printSwitch(A, B) {
+    const sa = LL.states(A), sb = LL.states(B), on = [], off = [];
+    const prints = (m, id) => !m || LL.isPrinted(m.get(id));
+    if (sa || sb) for (const b of B.items) if (A.has(b.id) && prints(sa, b.id) !== prints(sb, b.id)) (prints(sb, b.id) ? on : off).push(b);
+    return { on, off };
+  }
+  /** "3 items (Phase 2)" */
+  function onLayers(list, d) {
+    const at = LL.assignments(d), ids = new Set(list.map(it => at.get(it.id)));
+    return `${plural(list.length, 'item')} (${LL.all(LL.rules(d)).filter(l => ids.has(l.id)).map(l => l.name).join(', ')})`;
+  }
+
+  /** Compare two documents (Doc instances or JSON; single sheet each). Returns {changes, sheet, print, counts, A, B}. */
   function compute(before, after, opts = {}) {
     const A = before instanceof PID.Doc ? before : new PID.Doc(before, { silent: true });
     const B = after instanceof PID.Doc ? after : new PID.Doc(after, { silent: true });
@@ -256,10 +271,12 @@
     changes.forEach((c, i) => { c.n = i + 1; });
     const counts = { added: 0, removed: 0, changed: 0, moved: 0 };
     changes.forEach(c => { counts[c.cat]++; });
-    const sheet = sheetChanges(A.sheet, B.sheet);
+    const sheet = sheetChanges(A.sheet, B.sheet), print = printSwitch(A, B);
+    if (print.on.length) sheet.push({ label: 'Layers · printed now', before: '', after: onLayers(print.on, B) });
+    if (print.off.length) sheet.push({ label: 'Layers · no longer printed', before: onLayers(print.off, B), after: '' });
     counts.total = changes.length;
     counts.sheet = sheet.length;
-    return { changes, sheet, counts, A, B, same: !changes.length && !sheet.length };
+    return { changes, sheet, print, counts, A, B, same: !changes.length && !sheet.length };
   }
 
   /* ================================================================================================================
@@ -304,15 +321,18 @@
 
   function sheetK(d) { const L = safe(() => PID.Sheet.layout(d), null); return L && L.k ? L.k : 1; }
 
-  /** Draw the revision clouds of a sheet into the sheet root group. */
-  function drawClouds(d, root) {
+  /** Draw the revision clouds of a sheet into the sheet root group. screen: a picture inside the app, not an output. */
+  function drawClouds(d, root, screen) {
     if (!root) return;
     const old = root.querySelector(':scope > g.rev-clouds');
     if (old) old.remove();
     const sh = d && d.sheet;
     if (!sh || !Array.isArray(sh.revClouds) || !sh.revClouds.length || sh.showRevClouds === false) return;
+    const ly = LL.rules(d).auto.revision; // layer 'Revision clouds'
+    if (!(screen || (root.closest && root.closest('#layer-sheet')) ? ly.visible : LL.isPrinted(ly))) return;
+    const ink = ly.color || '#000';
     const k = sheetK(d);
-    const g = S('g', { class: 'rev-clouds', 'pointer-events': 'none', fill: 'none', stroke: '#000', 'stroke-width': r2(1.3 * k), 'stroke-linejoin': 'round' });
+    const g = S('g', { class: 'rev-clouds', 'pointer-events': 'none', fill: 'none', stroke: ink, 'stroke-width': r2(1.3 * k), 'stroke-linejoin': 'round' });
     const W = +sh.width || 1587, H = +sh.height || 1123;
     for (const c of sh.revClouds) {
       g.appendChild(S('path', { class: 'rev-cloud', d: cloudPath(c.x, c.y, c.w, c.h, 15 * k), 'data-rev': c.rev }));
@@ -322,7 +342,7 @@
         cx = PID.clamp(cx, s, W - s); cy = PID.clamp(cy, s, H - s);
         const tri = `${r2(cx)},${r2(cy - s * 0.58)} ${r2(cx + s * 0.5)},${r2(cy + s * 0.29)} ${r2(cx - s * 0.5)},${r2(cy + s * 0.29)}`;
         g.appendChild(S('polygon', { class: 'rev-delta', points: tri, fill: '#fff' }));
-        const t = S('text', { x: r2(cx), y: r2(cy + s * 0.2), 'text-anchor': 'middle', 'font-size': r2(9 * k), 'font-weight': 700, fill: '#000', stroke: 'none', 'font-family': 'Arial, Helvetica, sans-serif' });
+        const t = S('text', { x: r2(cx), y: r2(cy + s * 0.2), 'text-anchor': 'middle', 'font-size': r2(9 * k), 'font-weight': 700, fill: ink, stroke: 'none', 'font-family': 'Arial, Helvetica, sans-serif' });
         t.textContent = c.rev;
         g.appendChild(t);
       }
@@ -333,9 +353,9 @@
   // export / thumbnails / DXF call PID.Sheet.render: wrap it so the clouds are part of every output
   if (PID.Sheet && typeof PID.Sheet.render === 'function' && !PID.Sheet.render._diff) {
     const orig = PID.Sheet.render;
-    const wrapped = function (d, layerG) {
+    const wrapped = function (d, layerG, opts) {
       const root = orig.apply(this, arguments);
-      safe(() => drawClouds(d instanceof PID.Doc ? d : { sheet: d && d.sheet }, root));
+      safe(() => drawClouds(d instanceof PID.Doc ? d : { sheet: d && d.sheet, settings: d && d.settings }, root, opts && opts.screen));
       return root;
     };
     wrapped._diff = true;
@@ -347,10 +367,29 @@
     if (root && doc()) drawClouds(doc(), root);
   }
 
+  /** {list, left, shown}: what gets a cloud; how many changes get none because their layer is hidden or does not print (a
+   *  cloud around nothing would only puzzle the reader of the issued drawing); how many items get one because they print now. */
+  function cloudable(result, opts = {}) {
+    const all = result.changes.filter(c => c.box && (opts.moves !== false || c.cat !== 'moved'));
+    const { A, B } = result, known = new Set(all.map(c => c.afterId));
+    const shown = result.print.on.filter(b => !known.has(b.id)).map(b => ({ kind: 'added', after: b, box: boxOf(b, B) })).filter(c => c.box);
+    const prints = c => { const l = LL.find(LL.rules(B), c.after ? LL.layerOf(c.after, B) : LL.layerOf(c.before, A)); return !l || LL.isPrinted(l); };
+    const list = LL.states(B) ? all.filter(prints) : all;
+    return { list: list.concat(shown), left: all.length - list.length, shown: shown.length };
+  }
+  const canCloud = r => !!r && r.changes.length + r.print.on.length > 0;
+  /** What the dialogs add about clouds that are missing, or that may be a surprise. */
+  function cloudNotes(c) {
+    const sh = doc().sheet, ly = LL.rules(doc()).auto.revision, out = [];
+    if (c.shown) out.push(`${plural(c.shown, 'item')} ${c.shown === 1 ? 'prints now and did not before: clouded as a change' : 'print now and did not before: clouded as changes'}.`);
+    if (c.left) out.push(`${plural(c.left, 'change')} on layers that are hidden or do not print: no cloud.`);
+    if (sh.showRevClouds === false) out.push('Revision clouds are switched off for this sheet: they will not be on the drawing.');
+    else if (!LL.isPrinted(ly)) out.push(`The layer “Revision clouds” ${ly.visible ? 'does not print' : 'is hidden'}: they will not be on the issued drawing.`);
+    return out.map(t => ' ' + t).join('');
+  }
   /** Cloud rectangles around the changes of a diff (merged where they are close), inside the drawing frame. */
   function cloudBoxes(result, opts = {}) {
-    const list = result.changes.filter(c => c.box && (opts.moves !== false || c.cat !== 'moved'));
-    let boxes = list.map(c => {
+    let boxes = cloudable(result, opts).list.map(c => {
       let b = c.kind === 'removed' ? c.boxBefore : (c.boxAfter || c.box);
       if (c.kind === 'changed' && c.boxBefore && c.cat === 'moved') b = G.unionBox(b, c.boxBefore);
       return G.expandBox(b, 9);
@@ -538,8 +577,8 @@
     vp.insertBefore(g, L.items);
     const gs = S('g', { class: 'df-static-sheet' }), gi = S('g', { class: 'df-static-items' });
     g.append(gs, gi);
-    safe(() => PID.Sheet.render(B, gs, { shadow: true }));
-    safe(() => PID.Render.renderStatic(B, gi, { jumps: true }));
+    safe(() => PID.Sheet.render(B, gs, { shadow: true, screen: true }));
+    safe(() => PID.Render.renderStatic(B, gi, { jumps: true, screen: true }));
   }
 
   const visible = c => !!prefs.show[c.cat];
@@ -918,7 +957,7 @@
       frag.appendChild(row(c, i));
     });
     if (r.sheet.length) {
-      frag.appendChild(el('div', { class: 'df-group' }, 'Sheet & title block'));
+      frag.appendChild(el('div', { class: 'df-group' }, 'Sheet, title block and layers'));
       r.sheet.forEach(s => frag.appendChild(el('div', { class: 'df-row sheet' },
         el('div', { class: 'df-row-head' }, icon('file-text'), el('span', { class: 'df-row-t' }, s.label)),
         el('div', { class: 'df-props' }, propLine(s.before, s.after)))));
@@ -974,12 +1013,12 @@
     const d = doc();
     const clouds = (d.sheet.revClouds || []);
     const revs = Array.from(new Set(clouds.map(c => c.rev)));
-    const canCloud = D.target.kind === 'current' && D.result && D.result.changes.length;
+    const can = D.target.kind === 'current' && canCloud(D.result);
     const info = clouds.length
       ? el('span', { class: 'df-foot-t' }, icon('cloud-rev'), `${plural(clouds.length, 'revision cloud')}${revs.length ? ` (rev ${revs.join(', ')})` : ''}`)
       : el('span', { class: 'df-foot-t faint' }, icon('cloud-rev'), 'No revision clouds on this sheet');
-    const b1 = el('button', { type: 'button', class: 'btn btn-sm', disabled: !canCloud }, el('span', { class: 'btn-icon', html: UI.icon('cloud-rev', 13) }), 'Cloud changes…');
-    b1.setAttribute('data-tip', canCloud ? 'Draw revision clouds with a delta triangle around the changed areas' : 'Compare against the current drawing to cloud its changes');
+    const b1 = el('button', { type: 'button', class: 'btn btn-sm', disabled: !can }, el('span', { class: 'btn-icon', html: UI.icon('cloud-rev', 13) }), 'Cloud changes…');
+    b1.setAttribute('data-tip', can ? 'Draw revision clouds with a delta triangle around the changed areas' : 'Compare against the current drawing to cloud its changes');
     b1.addEventListener('click', () => cloudDialog());
     const b2 = el('button', { type: 'button', class: 'btn btn-sm btn-primary' }, el('span', { class: 'btn-icon', html: UI.icon('git-branch', 13) }), 'Issue revision…');
     b2.setAttribute('data-tip', 'Issue a revision with clouds around these changes');
@@ -1041,7 +1080,7 @@
     };
     f.rev.control.classList.add('mono');
     const preview = el('div', { class: 'df-dlg-note' });
-    const upd = () => { const n = cloudBoxes(r, { moves: f.moves.get() }).length; preview.textContent = `${plural(n, 'cloud')} around ${plural(r.changes.filter(c => f.moves.get() || c.cat !== 'moved').length, 'change')}.`; };
+    const upd = () => { const o = { moves: f.moves.get() }, c = cloudable(r, o); preview.textContent = `${plural(cloudBoxes(r, o).length, 'cloud')} around ${plural(c.list.length, 'change')}.${cloudNotes(c)}`; };
     f.moves.control.addEventListener('change', upd);
     upd();
     UI.modal({
@@ -1091,7 +1130,7 @@
       description: UI.fieldControl({ key: 'description', label: 'Description', required: true }, sugg),
       by: UI.fieldControl({ key: 'by', label: 'By', half: true, placeholder: 'Initials' }, prev.by || tb.drawnBy || ''),
       checked: UI.fieldControl({ key: 'checked', label: 'Checked', half: true, placeholder: 'Initials' }, prev.checked || tb.checkedBy || ''),
-      clouds: UI.fieldControl({ key: 'clouds', label: 'Draw revision clouds around the changes', type: 'checkbox' }, r.changes.length > 0),
+      clouds: UI.fieldControl({ key: 'clouds', label: 'Draw revision clouds around the changes', type: 'checkbox' }, canCloud(r)),
       moves: UI.fieldControl({ key: 'moves', label: 'Include moved / rerouted items', type: 'checkbox' }, true),
       clear: UI.fieldControl({ key: 'clear', label: 'Remove clouds of earlier revisions', type: 'checkbox' }, true),
     };
@@ -1103,12 +1142,13 @@
       el('div', { class: 'df-dlg-sum-t' }, `Changes since ${refLabel({ kind: 'version', id: baseV.id })}`),
       el('div', { class: 'df-chips static' },
         ['added', 'removed', 'changed', 'moved'].map(k => el('span', { class: `df-chip ${k} on${c[k] ? '' : ' zero'}` }, el('span', { class: 'df-dot' }), el('b', null, String(c[k])), ` ${k}`))),
-      c.sheet ? el('div', { class: 'faint small' }, `+ ${plural(c.sheet, 'sheet / title block change')}`) : null);
+      c.sheet ? el('div', { class: 'faint small' }, `+ ${plural(c.sheet, 'sheet, title block or layer change')}`) : null);
     const preview = el('div', { class: 'df-dlg-note' });
     const upd = () => {
       const on = f.clouds.get();
       f.moves.control.disabled = !on; f.clear.control.disabled = !on;
-      preview.textContent = on ? `${plural(cloudBoxes(r, { moves: f.moves.get() }).length, 'cloud')} will be drawn.` : 'No clouds will be drawn.';
+      const o = { moves: f.moves.get() };
+      preview.textContent = on ? `${plural(cloudBoxes(r, o).length, 'cloud')} will be drawn.${cloudNotes(cloudable(r, o))}` : 'No clouds will be drawn.';
     };
     [f.clouds, f.moves].forEach(x => x.control.addEventListener('change', upd));
     upd();
@@ -1213,6 +1253,8 @@
       const L = ed() && ed().layers;
       if (e && L && e.layer === L.sheet) redrawLiveClouds();
     });
+    // the layer 'Revision clouds' was changed, by hand or by undo / redo
+    bus.on('doc:change', e => { if (e && (e.kind === 'reset' || (e.kind === 'settings' && e.keys && e.keys.includes('layers')))) redrawLiveClouds(); });
     bus.on('view:change', () => { if (D.active) scheduleMarks(); });
     bus.on('doc:commit', () => {
       if (!D.active) return;

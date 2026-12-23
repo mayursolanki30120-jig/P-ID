@@ -753,6 +753,9 @@
     const m = S.m, an = S.an, st = S.st;
     const tracing = !!(S.trace || (S.what && !S.what.busy));
     ov.root.classList.toggle('sim-tracing', tracing);
+    // items on a hidden layer take part, but nothing is drawn over them; only a trace or a what-if is shown completely
+    const states = PID.LayerLib.states(doc());
+    const gone = id => { const l = states && states.get(id); return !!l && !l.visible; };
 
     // ---- lines
     const traceSegs = new Set();
@@ -767,7 +770,9 @@
       const pts = live && a.q < 0 ? seg.pts.slice().reverse() : seg.pts;
       const d = pathD(pts);
       const col = lineColor(a, seg);
-      if (a.state === 'isolated') {
+      if (gone(seg.pipe)) {
+        // only the trace below
+      } else if (a.state === 'isolated') {
         kv('wash', `w${i}`, 'path', { d, class: 'sim-dead', stroke: STATE_COLORS.isolated, 'stroke-width': 4.2 });
       } else if (a.state === 'blocked') {
         kv('wash', `w${i}`, 'path', { d, class: 'sim-blocked', stroke: STATE_COLORS.blocked, 'stroke-width': 8 });
@@ -795,7 +800,7 @@
     // ---- components
     const warnIds = new Map();
     for (const w of an.warnings) if (w.id && (w.sev === 'alarm' || w.sev === 'warn') && !warnIds.has(w.id)) warnIds.set(w.id, w.sev);
-    for (const c of m.comps.values()) drawComp(c, k, warnIds);
+    for (const c of m.comps.values()) if (!gone(c.id)) drawComp(c, k, warnIds);
 
     // trace / what-if subject + reached items
     const ringed = new Set();

@@ -266,7 +266,9 @@ groups 1.1, 2.2 and 2.3: class limits (`spec.flange`) and line design conditions
 groups and classes, EN 1092-1, ratings per nozzle. A4 partly done (22 Dec): tag registry
 across sheets with CSV, tag format with area code and padding, reserved and never-reuse lists respected by every automatic
 numbering and by Renumber. Not yet: lifecycle status, formats for instrument tags, KKS presets, the format in AI-made
-drawings, renumbering across sheets. Next: B4 with I2, then B2.
+drawings, renumbering across sheets. B4 with I2 done (23 Dec): discipline and own layers with show, lock, print and
+colour, Layers panel, Properties field, DXF layers. Not yet: layers in DEXPI files, different layer settings per sheet.
+Next: B2.
 
 **Suggested first five tasks (Phase 0, all independent):**
 1. Commit the e2e suite and add GitHub Actions CI (K4 + K5).

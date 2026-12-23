@@ -325,7 +325,8 @@
       let best = null, bd = Infinity;
       for (const c of cvs) { const d = Math.hypot(c.x - v.x, c.y - v.y); if (d < bd) { bd = d; best = c; } }
       if (!best || bd > 200) continue;
-      out.push({ valve: v.id, tag: v.tag || '', props: clone(v.props || {}), symbol: v.symbol, cv: best.id });
+      const [a, b] = proc.map(x => look(x.pipe));
+      out.push({ valve: v.id, tag: v.tag || '', props: clone(v.props || {}), symbol: v.symbol, cv: best.id, look: look(v), lines: a.layer === b.layer && a.color === b.color ? a : {} });
     }
     return out;
   }
@@ -338,7 +339,7 @@
     for (const g of groups) {
       if (!doc.get(g.cv) || !doc.get(g.valve)) continue;
       const pipes = attached(doc, g.valve).map(a => a.pipe.id);
-      const snap = doc.toJSON();
+      const back = doc.mark();
       doc.remove([g.valve].concat(pipes));
       const before = new Set(doc.components().map(c => c.id));
       const iss = safe(() => PID.Lint.run(doc, { rules: ['cv.bypass'] }), []).find(i => i.fixable && (i.items || [])[0] === g.cv);
@@ -346,14 +347,53 @@
       const fresh = doc.components().filter(c => !before.has(c.id) && /globe/.test(c.symbol));
       if (!ok || !fresh.length) {
         // no room for a clean bypass: keep the old one rather than lose the valve
-        doc.load(PID.clone(snap), 'undo');
-        doc.dirty = true;   // still part of the tidy step: commit below
+        back();
         failed.push(g.tag || g.valve);
         continue;
       }
-      doc.update(fresh[0].id, { tag: g.tag || fresh[0].tag, props: Object.assign({}, fresh[0].props, g.props) });
+      doc.update(fresh[0].id, Object.assign({ tag: g.tag || fresh[0].tag, props: Object.assign({}, fresh[0].props, g.props) }, g.look));
+      for (const a of attached(doc, fresh[0].id)) doc.update(a.pipe.id, g.lines || {});
     }
     return failed;
+  }
+
+  const look = it => ({ layer: it.layer || null, color: it.color || null });
+
+  /** Redrawn lines and untagged in-line items are new items. They take the layer and colour that everything they replace
+   *  has in common: the pieces of the line (same number), the links between the same two items, the impulse lines of the
+   *  instrument (they may end elsewhere now), or the items of that kind on the line. Returns the numbers of the lines
+   *  whose pieces were on different layers. */
+  function keepLooks(doc, X, items) {
+    const olds = new Map(), mixed = new Set();
+    const put = (key, it) => { if (olds.has(key)) olds.get(key).push(look(it)); else olds.set(key, [look(it)]); };
+    const link = p => 'link ' + [p.from, p.to].map(e => (!e ? 'free' : e.port === 'tee' ? 'tee' : e.item)).sort().join(' ');
+    const impulse = p => (p.lineType === 'connection' ? [p.from, p.to].filter(e => e && e.port !== 'tee').map(e => 'impulse ' + e.item) : []);
+    for (const p of doc.pipes()) {
+      const rec = X.lineOfPipe.get(p.id);
+      for (const key of [rec ? 'line ' + rec.L.lineNo : link(p)].concat(impulse(p))) put(key, p);
+    }
+    for (const rec of new Set(X.lineOfPipe.values())) for (const c of rec.run.items) put(`item ${c.symbol} ${rec.L.lineNo}`, c);
+    const take = (it, key) => {
+      const list = olds.get(key) || [];
+      for (const k of list.length ? ['layer', 'color'] : []) {
+        if (list.every(o => o[k] === list[0][k])) { if (list[0][k]) it[k] = list[0][k]; } else if (k === 'layer') mixed.add(it.lineNo || '');
+      }
+    };
+    const lineAt = new Map();
+    for (const p of items) {
+      if (p.type !== 'pipe') continue;
+      take(p, ['line ' + p.lineNo, link(p)].concat(impulse(p)).find(key => olds.has(key)));
+      for (const e of [p.from, p.to]) if (e && e.port !== 'tee') lineAt.set(e.item, p.lineNo);
+    }
+    for (const c of items) if (c.type === 'component' && !doc.get(c.id)) take(c, `item ${c.symbol} ${lineAt.get(c.id)}`);
+    return Array.from(mixed).map(n => (!n || X.tempNos.has(n) ? 'a line without a number' : n));
+  }
+
+  /** Data of a line that the layout engine does not know (stream data …) goes on every piece of the redrawn line. */
+  function keepData(X, items) {
+    const data = new Map();
+    for (const rec of new Set(X.lineOfPipe.values())) data.set(rec.L.lineNo, Object.assign({}, ...rec.run.pipes.map(p => p.props || {}).reverse()));
+    for (const p of items) if (p.type === 'pipe' && data.has(p.lineNo)) p.props = Object.assign(clone(data.get(p.lineNo)), p.props);
   }
 
   function plan(doc, opts = {}) {
@@ -391,6 +431,8 @@
       if (!old || usedOld.has(old.id)) continue;
       usedOld.add(old.id);
       idMap.set(it.id, old.id);
+      if (old.color) it.color = old.color;
+      if (old.layer) it.layer = old.layer;
       if (FLAG_RE.test(old.symbol) && OFF_RE.test(it.symbol)) {
         // the stream flag comes back in the connector's place: its line port where the connector's port is
         const np = PID.Symbols.portsWorld(it, PID.Symbols.get(it.symbol))[0];
@@ -409,12 +451,11 @@
         continue;
       }
       it.id = old.id;
-      // what the drawing says stays: tag, description, properties, colour
+      // what the drawing says stays: tag, description, properties (colour and layer: above)
       it.tag = old.tag || it.tag || '';
       it.desc = old.desc !== undefined ? old.desc : it.desc;
       if (old.showDesc !== undefined && !doc.sheet.showEquipmentHeader) it.showDesc = old.showDesc;
       it.props = Object.assign({}, it.props || {}, clone(old.props || {}));
-      if (old.color) it.color = old.color;
       if (old.showTag !== undefined) it.showTag = old.showTag;
     }
     const remap = c => {
@@ -423,6 +464,9 @@
       return Object.assign({}, c, { item: id, port: portMap.get(id + '|' + c.port) || c.port });
     };
     for (const it of items) if (it.type === 'pipe') { it.from = remap(it.from); it.to = remap(it.to); }
+    keepData(X, items);
+    const mixed = keepLooks(doc, X, items);
+    if (mixed.length) res.warnings.push(`Parts of ${mixed.slice(0, 6).join(', ')}${mixed.length > 6 ? ' …' : ''} were on different layers; the redrawn line is on its automatic layer.`);
     // which old items go: represented components and every pipe among them
     const removeIds = new Set();
     for (const id of X.represented) removeIds.add(id);
@@ -455,7 +499,7 @@
       }
     }
     res.reTee = reTee;
-    res.signalled = doc.components().filter(c => attached(doc, c.id, 'sig').some(x => lineGroup(x.pipe) === 'signal')).map(c => c.id);
+    res.signalled = doc.components().map(c => { const s = attached(doc, c.id, 'sig').find(x => lineGroup(x.pipe) === 'signal'); return s && { id: c.id, line: Object.assign(look(s.pipe), { lineType: s.pipe.lineType }) }; }).filter(Boolean);
     res.tempNos = Array.from(X.tempNos);
     res.inheritNo = Array.from(X.inheritNo || []);
     res.items = items;
@@ -464,6 +508,16 @@
     res.kept = keptComps.map(c => c.id);
     res.bypasses = bypassGroups(doc, res.kept);
     res.attachments = X.attachments;
+    // everything is laid out anew: that cannot be done around locked items
+    const goes = id => removeIds.has(id) || moves.some(m => m.id === id);
+    const held = doc.pipes().filter(p => p.locked && !removeIds.has(p.id) && [p.from, p.to].some(e => e && goes(e.item))).map(p => p.id); // its own lock: it does not follow
+    const touched = new Set(res.removeIds.concat(held, moves.map(m => m.id), ...res.bypasses.map(b => [b.valve].concat(attached(doc, b.valve).map(a => a.pipe.id)))));
+    const locked = Array.from(touched).map(id => doc.get(id)).filter(it => PID.isLocked(it, doc));
+    if (locked.length) {
+      const names = Array.from(new Set(locked.map(it => it.tag || it.lineNo || (it.type === 'pipe' ? 'a line' : defOf(doc, it).name))));
+      res.errors.push(`Locked items cannot be moved: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ` and ${names.length - 8} more` : ''}. Unlock them, or their layer in View ▸ Layers, first.`);
+      return res;
+    }
     const sh = lay.sheet || {};
     res.sheet = {};
     if (sh.size && sh.size !== sheet.size) res.sheet.size = sh.size;
@@ -625,6 +679,7 @@
       if (rm0.has(p.id)) continue;
       for (const end of ['from', 'to']) { const c = p[end]; if (c && c.port !== 'tee' && rm0.has(c.item) && back.has(c.item)) ends.push({ pipe: p.id, end, conn: clone(c) }); }
     }
+    const flags = PID.ProcData ? safe(() => PID.ProcData.takeFlags(doc), []) : [];
     if (P.removeIds.length) doc.remove(P.removeIds);
     if (Object.keys(P.sheet).length) doc.setSheet(P.sheet);
     doc.add(clone(P.items));
@@ -648,10 +703,12 @@
     }
     // control valves that had a signal line and lost it (a controller driving two valves): connect them again
     if (PID.Lint && PID.Lint.run && live) {
-      const had = new Set(P.signalled || []);
+      const had = new Map((P.signalled || []).map(s => [s.id, s.line]));
       const iss = safe(() => PID.Lint.run(doc, { rules: ['cv.signal'] }), []).filter(i => i.fixable && had.has(i.items[0]));
       const rule = (PID.Lint.RULES || []).find(r => r.id === 'cv.signal');
-      if (rule && rule.fix) for (const is of iss) safe(() => rule.fix(doc, is), false);   // no commit: part of this step
+      if (rule && rule.fix) for (const is of iss) {   // no commit: part of this step
+        if (safe(() => rule.fix(doc, is), false)) for (const a of attached(doc, is.items[0], 'sig')) doc.update(a.pipe.id, had.get(is.items[0]));
+      }
       // small items the layout left on a symbol (a valve under a vessel outline): the check's own "move apart"
       const ov = safe(() => PID.Lint.run(doc, { rules: ['equip.overlap'] }), []);
       const orule = (PID.Lint.RULES || []).find(r => r.id === 'equip.overlap');
@@ -664,6 +721,7 @@
       // control-valve bypasses the layout could not express are drawn again round the re-laid valves
       if (P.bypasses && P.bypasses.length) bypassKept = safe(() => redrawBypasses(doc, P.bypasses), []);
     }
+    if (flags.length) safe(() => PID.ProcData.putFlags(doc, flags));
     if (opts.dryRun) return { ok: true, ids: [] };
     doc.commit(opts.label || 'Tidy up layout');
     const ids = doc.items.filter(i => !before.has(i.id)).map(i => i.id);

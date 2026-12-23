@@ -973,13 +973,14 @@
       const cur = run.sizing && run.sizing.current;
       const st = !run.sizing ? 'unknown' : cur ? cur.status : 'nosize';
       const cls = (STATUS[st] || STATUS.unknown).cls;
-      for (const p of run.pipes) {
+      const shown = run.pipes.filter(p => !PID.LayerLib.isHidden(p, d));
+      for (const p of shown) {
         const dpath = p.points.map((q, i) => `${i ? 'L' : 'M'}${q[0]} ${q[1]}`).join('');
         g.appendChild(S('path', { class: `pd-ov-line ${cls}`, d: dpath }));
       }
       // label on the longest segment of the longest piece
       let best = null;
-      for (const p of run.pipes) { const ls = PID.Geom.longestSegment(p.points); if (ls && (!best || ls.len > best.ls.len)) best = { p, ls }; }
+      for (const p of shown) { const ls = PID.Geom.longestSegment(p.points); if (ls && (!best || ls.len > best.ls.len)) best = { p, ls }; }
       if (!best || best.ls.len < 40) continue;
       const a = best.p.points[best.ls.i], b = best.p.points[best.ls.i + 1];
       const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
@@ -1510,7 +1511,10 @@ Fluid properties: built-in library of ${C.FLUIDS.length} fluids, typical handboo
       if (run) { box._pdItem = run.pieces[0]; fillProps(box); ui.propsBoxes.add(box); }
       kids.push(run ? box : el('div', { class: 'pd-pp-hint' }, 'The line of this flag has no stream number.'));
       kids.push(el('div', { class: 'pd-actions sm pd-pp-acts' },
-        btn('Reset position', 'restore', () => { d.update(id, { x: 0, y: 0 }); d.commit('Reset stream flag'); }, { title: 'Put the flag back on its line' }),
+        btn('Reset position', 'restore', () => {
+          if (PID.isLocked(cur(), d)) { UI.toast('The flag is locked. Unlock it or its layer first.', { type: 'warn' }); return; }
+          d.update(id, { x: 0, y: 0 }); d.commit('Reset stream flag');
+        }, { title: 'Put the flag back on its line' }),
         run ? btn('Select line', 'pipe', () => selectItems(run.pieces)) : null));
     }
     parts.push(h.section('procblock', isTable ? 'Stream table' : 'Stream', kids));

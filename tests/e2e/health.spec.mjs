@@ -21,7 +21,7 @@ test('backup reminder appears when changes are older than the last backup by 14 
   // the open project counts as changed after the old backup
   expect((await page.evaluate(() => PID.Health.status())).backupDue).toBe(true);
   await page.evaluate(() => PID.Health.check({ force: true }));
-  const toast = page.locator('.toast', { hasText: 'Your last backup was 20 days ago' });
+  const toast = page.locator('.toast', { hasText: 'Your last backup was 20 days ago' }).first(); // the app's own check, 3 s after the start, may show it too
   await expect(toast).toBeVisible();
   await expect(toast.getByRole('button', { name: 'Back up now' })).toBeVisible();
   // dismissing snoozes it for 3 days

@@ -88,12 +88,16 @@
     return new PID.Doc(json, { silent: true });
   }
 
+  /** Pictures inside the app (thumbnails, previews) show what the screen shows. Everything that leaves it is as printed:
+   *  without the layers that do not print. */
+  const onScreen = opts => !!(opts && (opts.thumbnail || opts.screen));
+
   /** World rectangle that is exported: the sheet, the drawing bounds (+padding) or an explicit box. */
   function exportArea(d, opts = {}) {
     const sh = d.sheet;
     if (isObj(opts.area) && +opts.area.w > 0 && +opts.area.h > 0) return { x: +opts.area.x || 0, y: +opts.area.y || 0, w: +opts.area.w, h: +opts.area.h };
     if (opts.area === 'drawing') {
-      const b = d.bounds();
+      const b = PID.LayerLib[onScreen(opts) ? 'visibleBounds' : 'printedBounds'](d);
       if (b && b.w > 0 && b.h > 0) {
         const pad = opts.padding !== undefined ? Math.max(0, +opts.padding || 0) : 20;
         return { x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + 2 * pad };
@@ -121,10 +125,10 @@
     return hostEl;
   }
 
-  function renderSheet(d, g, transparent) {
+  function renderSheet(d, g, transparent, screen) {
     if (PID.Sheet && typeof PID.Sheet.render === 'function') {
       try {
-        PID.Sheet.render(d, g, { shadow: false, export: true, paper: !transparent });
+        PID.Sheet.render(d, g, { shadow: false, export: true, paper: !transparent, screen });
         return;
       } catch (e) {
         console.error('[PID.Export] sheet render failed:', e);
@@ -199,11 +203,11 @@
       if (opts.area !== 'drawing' && opts.sheet !== false) {
         const gs = PID.svg('g', { class: 'pid-sheet' });
         svg.appendChild(gs);
-        renderSheet(d, gs, !bg);
+        renderSheet(d, gs, !bg, onScreen(opts));
       }
       const gi = PID.svg('g', { class: 'pid-items' });
       svg.appendChild(gi);
-      try { PID.Render.renderStatic(d, gi, { jumps: true }); } catch (e) { console.error('[PID.Export] drawing render failed:', e); }
+      try { PID.Render.renderStatic(d, gi, { jumps: true, output: !onScreen(opts), screen: onScreen(opts) }); } catch (e) { console.error('[PID.Export] drawing render failed:', e); }
     } finally {
       svg.remove();
     }
@@ -385,7 +389,7 @@
     if (!d) return;
     const p = prefs.get(PREFS.png, { scale: 2, background: 'white', area: 'sheet' });
     const sheetArea = { x: 0, y: 0, w: d.sheet.width, h: d.sheet.height };
-    const bounds = d.bounds();
+    const bounds = PID.LayerLib.printedBounds(d);
     const drawingArea = bounds ? { w: bounds.w + 40, h: bounds.h + 40 } : null;
     if (!drawingArea) p.area = 'sheet';
     const areaBox = () => (p.area === 'drawing' && drawingArea ? drawingArea : sheetArea);

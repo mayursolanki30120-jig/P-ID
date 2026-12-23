@@ -296,7 +296,7 @@
       }
       const pt = at(k.sp.seg, k.c);
       const over = Object.assign({}, (extra && extra.overrides) || {});
-      const comp = doc.add(PID.Model.component(symbolId, pt[0], pt[1], over));
+      const comp = doc.addNew(PID.Model.component(symbolId, pt[0], pt[1], over));
       const res = PID.Pipes.insertInline(comp.id, { pipeId, seg: k.sp.seg.i, x: pt[0], y: pt[1] });
       if (res) { oneLabel(doc, res); return { comp: doc.get(comp.id), pipe1: res.pipe1, pipe2: res.pipe2 }; }
       doc.remove([comp.id]);
@@ -649,16 +649,16 @@
     }
     const c = comp(doc, o.tag);
     const nm = `${c.tag} (${kindName(doc, c)})`;
-    if (c.locked) fail(`${c.tag} is locked. Unlock it first.`);
+    if (PID.isLocked(c, doc)) fail(`${c.tag} is locked. Unlock it or its layer first.`);
     const sig = doc.connectedPipes(c.id).filter(p => isSignal(p) || p.lineType === 'connection').map(p => p.id);
     if (isInstrument(doc, c)) {
       doc.remove(sig.concat([c.id]));
       return { text: `Delete ${nm}${sig.length ? ' and its ' + sig.length + ' signal / connection line' + (sig.length === 1 ? '' : 's') : ''}`, kind: 'remove' };
     }
     if (isPass(doc, c)) {
-      if (PID.Pipes && PID.Pipes.beforeDelete && doc === appDoc()) PID.Pipes.beforeDelete([c.id]);
+      const joined = PID.Pipes && PID.Pipes.beforeDelete && doc === appDoc() ? PID.Pipes.beforeDelete([c.id], { quiet: true }) : [];
       doc.remove(sig.filter(id => doc.get(id)).concat([c.id]));
-      return { text: `Delete ${nm}; the line is joined again`, kind: 'remove' };
+      return { text: `Delete ${nm}; ${joined.length ? 'the line is joined again' : 'its line ends are open'}`, kind: 'remove' };
     }
     let sats = satellites(doc, c.id);
     // a feed / product connector at the end of the main line stays: the line is joined to it instead
@@ -864,7 +864,9 @@
         where = `on line ${no}`;
       }
     }
-    for (const p of pieces) {
+    const free = pieces.filter(p => !PID.isLocked(doc.get(p.id), doc));
+    if (pieces.length && !free.length) fail(`${/^on line /.test(where) ? where.slice(3) : 'the line ' + (/^between/.test(where) ? where : 'at the ' + where)} is locked. Unlock it or its layer first.`);
+    for (const p of free) {
       const before = hdr && hdr.pipe === p.id ? { at: hdr.at, fromStart: hdr.fromStart } : null;
       const r = insertOn(doc, p.id, sym, p === pieces[0] ? pref : 'middle', { overrides: over, before });
       if (r) {
@@ -873,7 +875,7 @@
       }
     }
     if (hdr) fail(`no room for a ${name} on the ${where} before it joins the common header of the parallel pumps.`);
-    fail(`no free straight run for a ${name} ${where}.`);
+    fail(`no free straight run for a ${name} ${where}${free.length < pieces.length ? ' (locked pieces are not cut)' : ''}.`);
     return null;
   };
   /** Pipe pieces from component a to component b through in-line items (process lines). */
@@ -907,15 +909,16 @@
       up0 = sideRun(doc, c.id, pIn.id); dn0 = sideRun(doc, c.id, pOut.id);
     }
     const added = [];
+    const noValve = (side, pipe) => ctx.warnings.push(PID.isLocked(pipe, doc) ? `No ${side} block valve at ${c.tag}: the line is locked.` : `No room for ${side === 'upstream' ? 'an' : 'a'} ${side} block valve at ${c.tag}.`);
     if (wantBlocks && !iso(up0)) {
       const st0 = up0.steps[0];
       const r = insertOn(doc, st0.pipe.id, 'valve.gate', st0.end === 'to' ? 'end' : 'start', { gap: 20 });
-      if (r) added.push(r.comp); else ctx.warnings.push(`No room for an upstream block valve at ${c.tag}.`);
+      if (r) added.push(r.comp); else noValve('upstream', st0.pipe);
     }
     if (wantBlocks && !iso(dn0)) {
       const st0 = sideRun(doc, c.id, pOut.id).steps[0];
       const r = insertOn(doc, st0.pipe.id, 'valve.gate', st0.end === 'from' ? 'start' : 'end', { gap: 20 });
-      if (r) added.push(r.comp); else ctx.warnings.push(`No room for a downstream block valve at ${c.tag}.`);
+      if (r) added.push(r.comp); else noValve('downstream', st0.pipe);
     }
     const upR = sideRun(doc, c.id, pIn.id), dnR = sideRun(doc, c.id, pOut.id);
     const kU = iso(upR), kD = iso(dnR);
@@ -979,11 +982,11 @@
     }
     if (best.score) ctx.warnings.push(`The bypass around ${c.tag} crosses other items; check its route.`);
     const host = doc.get(tA.pipe.id);
-    const byp = doc.add(PID.Model.pipe(best.pts.map(p => [clean(p[0]), clean(p[1])]), host.lineType, {
+    const byp = doc.addNew(PID.Model.pipe(best.pts.map(p => [clean(p[0]), clean(p[1])]), host.lineType, {
       from: { item: tA.pipe.id, port: 'tee' }, to: { item: tB.pipe.id, port: 'tee' }, arrow: 'none', showLabel: false,
       lineNo: host.lineNo || '', props: PID.clone(host.props || {}),
     }));
-    const valve = doc.add(PID.Model.component(sym, best.mid[0], best.mid[1]));
+    const valve = doc.addNew(PID.Model.component(sym, best.mid[0], best.mid[1]));
     if (!PID.Pipes.insertInline(valve.id, { pipeId: byp.id, seg: 1, x: best.mid[0], y: best.mid[1] })) {
       doc.remove([valve.id]);
       ctx.warnings.push(`The ${vdef.name.toLowerCase()} could not be placed on the bypass of ${c.tag}.`);
@@ -1064,7 +1067,7 @@
       }
       if (best.score >= 50) fail(`there is no free space next to ${aTag} for ${members[m]}.`);
       if (best.score) ctx.warnings.push(`${members[m]} is close to other items; check the layout.`);
-      const B = doc.add(PID.Model.component(A.symbol, A.x + best.ox, A.y + best.oy, {
+      const B = doc.addNew(PID.Model.component(A.symbol, A.x + best.ox, A.y + best.oy, {
         tag: members[m], rot: A.rot, flipX: A.flipX, flipY: A.flipY, scale: A.scale, desc: A.desc || '', showTag: A.showTag !== false,
         showDesc: !!A.showDesc, labelPos: A.labelPos, color: A.color || null, props: PID.clone(A.props || {}),
       }));
@@ -1075,12 +1078,12 @@
       // suction branch: header tee -> B inlet
       const hIn = doc.get(tIn.pipe.id);
       const ptsIn = route(doc, tIn.pt, dirToward(tIn.pt, [bIn.x, bIn.y], tIn.axis), bIn, bIn.dir, { boxB });
-      const brIn = doc.add(PID.Model.pipe(ptsIn, hIn.lineType, { from: { item: hIn.id, port: 'tee' }, to: { item: B.id, port: bIn.id },
+      const brIn = doc.addNew(PID.Model.pipe(ptsIn, hIn.lineType, { from: { item: hIn.id, port: 'tee' }, to: { item: B.id, port: bIn.id },
         arrow: 'none', lineNo: hIn.lineNo || '', showLabel: false, props: PID.clone(hIn.props || {}) }));
       // discharge branch: B outlet -> header tee
       const hOut = doc.get(tOut.pipe.id);
       const ptsOut = route(doc, bOut, bOut.dir, tOut.pt, dirToward(tOut.pt, [bOut.x, bOut.y], tOut.axis), { boxA: boxB });
-      const brOut = doc.add(PID.Model.pipe(ptsOut, hOut.lineType, { from: { item: B.id, port: bOut.id }, to: { item: hOut.id, port: 'tee' },
+      const brOut = doc.addNew(PID.Model.pipe(ptsOut, hOut.lineType, { from: { item: B.id, port: bOut.id }, to: { item: hOut.id, port: 'tee' },
         arrow: 'none', lineNo: hOut.lineNo || '', showLabel: false, props: PID.clone(hOut.props || {}) }));
       // the duty pump's own valves are repeated on the new branches (flow order)
       const cp = it => ({ symbol: it.symbol, overrides: { props: PID.clone(it.props || {}), rot: 0 } });
@@ -1114,7 +1117,7 @@
     needLive(doc);
     if (!o.tag && (o.line || o.lineNo)) return reattach(doc, o, ctx);
     const X = comp(doc, o.tag);
-    if (X.locked) fail(`${X.tag} is locked.`);
+    if (PID.isLocked(X, doc)) fail(`${X.tag} is locked. Unlock it or its layer first.`);
     const sats = satellites(doc, X.id);
     const thr = processThrough(doc, X, sats);
     // where to: 'after R' = R's outlet line, 'before R' = its inlet line, 'between A and B'
@@ -1148,6 +1151,9 @@
       pieces = path.map(p => ({ pipe: p }));
     } else pieces = targetPieces(doc, R, rel === 'after' ? 'out' : 'in');
     if (!pieces.length) fail(`${R.tag} has no ${rel === 'after' ? 'outlet' : 'inlet'} line.`);
+    const total = pieces.length;
+    pieces = pieces.filter(pc => !PID.isLocked(doc.get(pc.pipe.id), doc));
+    if (!pieces.length) fail(`the line ${rel} ${refs.map(r => up(r)).join(' and ')} is locked. Unlock it or its layer first.`);
     // 3. a spot on the longest straight run where X fits on the line
     const xDef = defOf(doc, X);
     const XP = () => portsOf(doc, doc.get(X.id));
@@ -1180,11 +1186,11 @@
       }
       if (best && best.score < 1) break;
     }
-    if (!best) fail(`there is no straight run long enough for ${X.tag} on the line ${rel} ${R.tag}.`);
+    if (!best) fail(`there is no straight run long enough for ${X.tag} on the line ${rel} ${R.tag}${pieces.length < total ? ' (locked pieces are not cut)' : ''}.`);
     if (best.score >= 10) ctx.warnings.push(`${X.tag} overlaps other items at its new place; check the layout.`);
     // 4. move X (+ its satellites) and cut the line around it
     const dx = best.nx - X.x, dy = best.ny - X.y;
-    const ids = [X.id].concat(sats);
+    const ids = [X.id].concat(sats.filter(id => !PID.isLocked(doc.get(id), doc))); // a locked gauge stays, its line follows
     doc.updateMany(ids.map(id => { const it = doc.get(id); return { id, patch: { x: it.x + dx, y: it.y + dy } }; }));
     if (PID.Pipes.followComponents) PID.Pipes.followComponents(ids);
     const P = doc.get(best.pipe.id);
@@ -1207,7 +1213,7 @@
     const tees = teesOn(doc, P.id);
     doc.update(P.id, { points: first, to: { item: X.id, port: inPort }, arrow: 'end', labelPos: null });
     const P2p = doc.add(PID.Model.pipe(second, P.lineType, { from: { item: X.id, port: outPort }, to: oldTo, arrow: P.arrow === 'none' ? 'none' : 'end',
-      lineNo: P.lineNo || '', showLabel: false, props: PID.clone(P.props || {}) }));
+      lineNo: P.lineNo || '', showLabel: false, layer: P.layer, color: P.color || null, width: P.width || null, props: PID.clone(P.props || {}) }));
     // branches that sat on the downstream part
     for (const t of tees) {
       const d1 = Math.min(...segsOf(first).map(q => G.distToSegment(t.pt, q.a, q.b).d));
@@ -1305,10 +1311,10 @@
         }
         const { t, tip } = best;
         const sym = t.right ? 'conn.flag.right' : 'conn.flag.left';
-        const flag = doc.add(PID.Model.component(sym, tip[0] + (t.right ? 50 : -50), tip[1], { props: { text } }));
+        const flag = doc.addNew(PID.Model.component(sym, tip[0] + (t.right ? 50 : -50), tip[1], { props: { text } }));
         const tail = portsOf(doc, flag).find(p => p.id === 'tail');
         if (tail && (Math.abs(tail.x - tip[0]) > 0.5 || Math.abs(tail.y - tip[1]) > 0.5)) doc.update(flag.id, { x: flag.x + (tip[0] - tail.x), y: flag.y + (tip[1] - tail.y) });
-        doc.add(PID.Model.pipe(simplify(t.pts), 'process', { from: { item: psv.id, port: 'out' }, to: { item: flag.id, port: 'tail' }, arrow: 'end', showLabel: false }));
+        doc.addNew(PID.Model.pipe(simplify(t.pts), 'process', { from: { item: psv.id, port: 'out' }, to: { item: flag.id, port: 'tail' }, arrow: 'end', showLabel: false }));
         if (best.score >= 10) ctx.warnings.push(`The "${text}" flag of the relief valve on ${c.tag} is close to other items; check the layout.`);
         focus.push(flag.id);
         dest = ` discharging ${text.toLowerCase()}`;
@@ -1341,6 +1347,8 @@
       fail(open ? `the check "${rule.title}" has no automatic fix there; change it by hand.` : `the check "${rule.title}" reports nothing to fix there any more.`);
     }
     if (!rule.fix(doc, is)) fail(`the fix "${is.fixLabel || 'fix'}" could not be applied.`);
+    const left = Lint.restOf(is, doc);
+    if (left) ctx.warnings.push(`Only partly fixed: ${left.message}. Add the rest by hand.`);
     return { text: `${is.fixLabel || 'Fix'}: ${is.message}`, kind: 'modify', focus: is.items.filter(id => doc.get(id)) };
   };
 
@@ -1374,6 +1382,18 @@
     if (sel && PID.Editor && PID.Editor.select) safe(() => PID.Editor.select(sel.filter(id => doc.get(id))));
   }
 
+  /** What a lock protects (the item's own or its layer's): the item is there, at its place, in its shape. A line may
+   *  follow the items it is connected to and tee into another piece of the same line, but keeps its two ends; an end
+   *  opens when the item at it is deleted. -> [{id, name, intact(item now)}] */
+  function lockedItems(doc) {
+    const PLACE = ['symbol', 'x', 'y', 'rot', 'flipX', 'flipY', 'scale', 'w', 'h'];
+    const sameEnd = (a, b) => (!a ? !b : !b ? !doc.has(a.item) : a.port === 'tee' ? b.port === 'tee' : a.item === b.item && a.port === b.port);
+    return doc.items.filter(it => PID.isLocked(it, doc)).map(it => {
+      const was = PID.clone(it);
+      return { id: it.id, name: nameOf(doc, it), intact: now => (it.type === 'pipe' ? sameEnd(was.from, now.from) && sameEnd(was.to, now.to) : PLACE.every(k => now[k] === was[k])) };
+    });
+  }
+
   /** Run ops on the doc (no commit). An op that fails is skipped; an op that breaks midway is replayed without. */
   function runOps(doc, ops, snap) {
     const skip = new Map();     // index -> error
@@ -1384,11 +1404,13 @@
       for (let i = 0; i < ops.length; i++) {
         const o = ops[i];
         if (skip.has(i)) { changes.push({ i, op: o.op, ok: false, text: describeOp(o), error: skip.get(i) }); continue; }
-        const rev = doc.rev;
+        const rev = doc.rev, locked = lockedItems(doc);
         try {
           const h = H[o.op];
           if (!h) fail(`unknown operation "${o.op}".`);
           const r = h(doc, o, ctx) || {};
+          const hit = locked.find(x => { const now = doc.get(x.id); return !now || !x.intact(now); });
+          if (hit) fail(`${hit.name} is locked. Unlock it or its layer first.`);
           changes.push({ i, op: o.op, ok: true, text: r.text || describeOp(o), kind: r.kind || 'modify', focus: r.focus || [] });
         } catch (e) {
           const msg = e instanceof EditError ? e.message : 'unexpected problem: ' + (e && e.message || e);

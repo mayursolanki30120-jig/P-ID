@@ -72,6 +72,26 @@ test('changes are saved automatically and survive a reload', async ({ page }) =>
   expect(await page.evaluate(() => !!PID.app.doc.findByTag('V-E2E'))).toBe(true);
 });
 
+test('restoring a version brings back the sheets that are not open as well', async ({ page }) => {
+  await openApp(page);
+  const r = await page.evaluate(async () => {
+    const d = PID.app.doc, kept = () => PID.Sheets.list(d).map(s => s.items.filter(i => i.text === 'KEEP').length);
+    PID.Commands.run('sheets.add');
+    d.add(PID.Model.text(300, 300, 'KEEP'));
+    d.commit('text');
+    const [a, b] = PID.Sheets.list(d).map(s => s.id);
+    PID.Sheets.switchTo(a);
+    const v = await PID.History.saveVersion('v1', '', { silent: true }), restore = () => PID.History.restoreVersion(v.id, { confirm: false, toast: false });
+    const same = await restore();
+    PID.Sheets.switchTo(b);
+    d.remove(d.items.map(i => i.id));
+    d.commit('empty');
+    PID.Sheets.switchTo(a);
+    return { same, lost: kept(), restored: await restore(), now: kept() };
+  });
+  expect(r).toEqual({ same: false, lost: [0, 0], restored: true, now: [0, 1] });
+});
+
 test('the drawing check runs and finds a loose line end', async ({ page }) => {
   await openApp(page);
   const res = await page.evaluate(() => {

@@ -221,6 +221,7 @@
     ['Sheets', 'Sheets', 'Preparing the sheet tabs…'],  // js/sheets.js: multi-sheet projects (tabs under the canvas)
     ['Process data', 'ProcData', 'Preparing the process calculations…'],  // js/procdata*.js: Calc tab, stream table, line sizing
     ['Tag registry', 'Tags', 'Loading the tag registry…'],  // js/tags*.js: naming rules, reserved and retired tags
+    ['Layers', 'Layers', 'Loading the layers…'],  // js/layers*.js: Layers panel, layer states
     ['Piping classes', 'Specs', 'Loading the piping classes…'],  // js/specs*.js: piping classes, rating and spec-break checks
     ['Documents', 'Docs', 'Preparing the engineering documents…'],  // js/docs*.js: datasheets, lists, loop sheets, HAZOP
     ['Data exchange', 'Exchange', 'Preparing import and export…'],  // js/exchange*.js: DEXPI, DXF, glTF/OBJ, underlay, backup
@@ -560,6 +561,7 @@
         cmd('view.togglePalette', 'Components panel'),
         cmd('view.toggleSidebar', 'Right panel'),
         cmd('view.toggleLegend', 'Legend panel'),
+        cmd('view.layers', 'Layers…', 'layers'),  // js/layers.js
         ...(PID.Underlay && PID.Underlay.menuItems ? [sub('Trace underlay', 'trace', PID.Underlay.menuItems(cmd))] : []),  // js/exchange-underlay.js
         '-',
         cmd('view.toggle3d', '3D plant layout', 'cube'),

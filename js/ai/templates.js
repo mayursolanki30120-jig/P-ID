@@ -606,7 +606,7 @@
     const pipesNew = [];
     // 1. components
     const items = Array.from(place.values()).map(p => p.item);
-    const addedComps = doc.add(items) || [];
+    const addedComps = doc.addNew(items) || [];
     (Array.isArray(addedComps) ? addedComps : [addedComps]).forEach((it, i) => { const p = Array.from(place.values())[i]; if (it && p) p.item = it; added.push(it.id); });
     // 2. main line
     if (ctx.mode === 'line' && kit.chain.length) {
@@ -659,8 +659,8 @@
       } else { [x, y] = F.at(t.at[0], t.at[1]); }
       texts.push(PID.Model.text(clean(x), clean(y), t.text, { size: t.size || 9, anchor: t.anchor || 'start', box: !!t.box }));
     }
-    if (pipesNew.length) { const r = doc.add(pipesNew); (Array.isArray(r) ? r : [r]).forEach(p => p && added.push(p.id)); }
-    if (texts.length) { const r = doc.add(texts); (Array.isArray(r) ? r : [r]).forEach(p => p && added.push(p.id)); }
+    if (pipesNew.length) { const r = doc.addNew(pipesNew); (Array.isArray(r) ? r : [r]).forEach(p => p && added.push(p.id)); }
+    if (texts.length) { const r = doc.addNew(texts); (Array.isArray(r) ? r : [r]).forEach(p => p && added.push(p.id)); }
     return added;
   }
 
@@ -850,7 +850,7 @@
   function bestSegment(pieces, need, near) {
     let best = null;
     for (const p of pieces) {
-      if (p.locked) continue;
+      if (PID.isLocked(p)) continue;
       const pts = p.points || [];
       for (let i = 0; i < pts.length - 1; i++) {
         const a = pts[i], b = pts[i + 1];
@@ -886,6 +886,9 @@
    * Run a template on `doc` without committing. spec: {id, target?: tag | lineNo | item id, at?: {x, y}, variable?,
    * loc?, fail?, to?, setp?}. -> {ids, text, mode, warnings, focus}
    */
+  /** A template that does not fit into the line: why not, and where it went instead. */
+  const instead = (e, place) => `${e.message.charAt(0).toUpperCase()}${e.message.slice(1).replace(/; lengthen.*$|\.$/, '')} — placed beside ${place} instead; connect it by hand.`;
+
   function run(doc, spec) {
     const { t, s } = normSpec(spec);
     const warnings = [];
@@ -917,7 +920,7 @@
       const role = (VARS[s.variable] || VARS.F).role;
       const run = pickLine(doc, target, role);
       let res = null;
-      if (run) { try { res = runOnLine(doc, t, s, L, run, target, warnings, null); } catch (e) { if (!e || e.name !== 'EditError') throw e; warnings.push(e.message.charAt(0).toUpperCase() + e.message.slice(1)); } }
+      if (run) { try { res = runOnLine(doc, t, s, L, run, target, warnings, null); } catch (e) { if (!e || e.name !== 'EditError') throw e; warnings.push(instead(e, target.tag || 'the equipment')); } }
       if (res) return res;
       // no suitable line: free placement beside the equipment with the transmitter attached
       if (!run) warnings.push(`${target.tag || def.name} has no ${role === 'utilityIn' ? 'heating / cooling supply' : role === 'vapour' ? 'vapour outlet' : 'outlet'} line; connect the control valve into the right line.`);
@@ -932,7 +935,7 @@
       catch (e) {
         if (!e || e.name !== 'EditError' || !/no straight run/.test(e.message)) throw e;
         // no room in the line: place it beside the line and say so
-        warnings.push(e.message.charAt(0).toUpperCase() + e.message.slice(1).replace(/; lengthen.*$/, '') + ' — placed beside the line instead; connect it by hand.');
+        warnings.push(instead(e, 'the line'));
         const b = longestPiece(pieces);
         const pts = (b || target).points;
         const mid = pts[Math.floor(pts.length / 2)];
@@ -1002,7 +1005,7 @@
         focus: ids,
       };
     }
-    fail(`no straight run of about ${Math.round(lastNeed)} units on ${pieces[0] && pieces[0].lineNo ? 'line ' + pieces[0].lineNo : 'the line'} for the ${t.name.toLowerCase()}; lengthen the line or place the template in free space.`);
+    fail(`no straight run of about ${Math.round(lastNeed)} units on ${pieces[0] && pieces[0].lineNo ? 'line ' + pieces[0].lineNo : 'the line'} for the ${t.name.toLowerCase()}${pieces.some(p => PID.isLocked(p, doc)) ? ' (locked pieces are not cut)' : ''}; lengthen the line or place the template in free space.`);
     return null;
   }
 
@@ -1075,7 +1078,7 @@
     const pm = ports.find(p => p.id === facing);
     const edgeX = best.side === 'w' ? b.x : b.x + b.w;
     const conn = PID.Model.pipe([[pm.x, pm.y], [clean(edgeX), pm.y]], 'connection', { from: { item: tx.id, port: facing }, to: null });
-    const added = doc.add(conn);
+    const added = doc.addNew(conn);
     if (added) ids.push(added.id);
     // reroute pipes attached to the transmitter (its controller signal)
     for (const q of doc.connectedPipes(tx.id)) {
@@ -1169,8 +1172,9 @@
     }
     if (!opts.quiet) {
       if (res.ok) {
-        const w = (res.warnings || []).filter(x => !/overlaps/.test(x));
-        UI.toast(`${t.name} inserted${w.length ? ' — ' + w[0] : ''}. Undo with ${PID.Commands.format('Ctrl+Z')}.`, { type: 'success', timeout: w.length ? 6000 : 3500 });
+        const w = (res.warnings || []).filter(x => !/overlaps/.test(x)), miss = (res.changes || []).filter(c => !c.ok);
+        const note = miss.length ? `${miss.length} of ${res.changes.length} parts left out: ${miss[0].error}` : w[0] || '';
+        UI.toast(`${t.name} inserted${note ? ' — ' + note.replace(/\.$/, '') : ''}. Undo with ${PID.Commands.format('Ctrl+Z')}.`, { type: miss.length ? 'warn' : 'success', timeout: note ? 6000 : 3500 });
       } else {
         const why = (res.errors && res.errors[0]) || 'it does not fit here';
         UI.toast(`${t.name} could not be inserted: ${why.replace(/^.*?: /, '')}`, { type: 'error', timeout: 6000 });
@@ -1462,7 +1466,7 @@
       // near a pipe (within 8 px)
       const tol = E.px ? E.px(8) : 8;
       for (const p of d.pipes()) {
-        if (!isProcPipe(p)) continue;
+        if (!isProcPipe(p) || PID.LayerLib.isHidden(p, d)) continue;
         const pts = p.points;
         for (let i = 0; i < pts.length - 1; i++) if (PID.Geom.distToSegment([at.x, at.y], pts[i], pts[i + 1]).d < tol) { target = p; break; }
         if (target) break;
@@ -1528,8 +1532,9 @@
     // the editor's own error class, so failures read like the other edit ops (no console noise)
     try { A._helpers.ops.remove(new PID.Doc(null, { silent: true }), { op: 'remove', lineNo: '__none__' }); } catch (e) { if (e && e.name === 'EditError') EditErrorCtor = e.constructor; }
     A.OPS.push('template');
-    A._helpers.ops.template = (doc, o) => {
+    A._helpers.ops.template = (doc, o, ctx) => {
       const r = run(doc, o);
+      if (ctx && ctx.warnings) ctx.warnings.push(...r.warnings);
       return { text: r.text, kind: 'add', focus: r.focus };
     };
     const desc = A.describeOp;

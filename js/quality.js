@@ -232,11 +232,11 @@
     const plan = reliefPlan(doc, vesselId, opts);
     if (!plan) return null;
     const tip = plan.points[plan.points.length - 1];
-    const psv = doc.add(PID.Model.component(plan.symbol, tip[0], tip[1], { flipX: !!plan.flipX, labelPos: plan.labelPos }));
+    const psv = doc.addNew(PID.Model.component(plan.symbol, tip[0], tip[1], { flipX: !!plan.flipX, labelPos: plan.labelPos }));
     const pin = PID.Symbols.portsWorld(psv, defOf(doc, psv)).find(p => p.id === 'in');
     if (!pin) { doc.remove([psv.id]); return null; }
     doc.update(psv.id, { x: clean(psv.x + (tip[0] - pin.x)), y: clean(psv.y + (tip[1] - pin.y)) });
-    const pipe = doc.add(PID.Model.pipe(plan.points, 'process', { from: plan.from, to: { item: psv.id, port: 'in' }, arrow: 'none', showLabel: false }));
+    const pipe = doc.addNew(PID.Model.pipe(plan.points, 'process', { from: plan.from, to: { item: psv.id, port: 'in' }, arrow: 'none', showLabel: false }));
     return { psv: doc.get(psv.id), pipe };
   }
 
@@ -305,7 +305,7 @@
    *  stepped over. No commit. -> true (room now / already), false (no way to make room). */
   function makeRoom(doc, pipeId, nearId, symbolId, opts = {}) {
     const pipe = doc.get(pipeId);
-    if (!pipe || pipe.type !== 'pipe' || pipe.locked) return false;
+    if (!pipe || pipe.type !== 'pipe' || PID.isLocked(pipe, doc)) return false;
     const atStart = !!(pipe.from && pipe.from.item === nearId);
     const pts = atStart ? pipe.points : pipe.points.slice().reverse();
     if (pts.length < 2) return false;
@@ -356,7 +356,7 @@
     for (let guard = 0; guard < 8; guard++) {
       if (!conn || conn.port === 'tee') return false;
       const X = doc.get(conn.item);
-      if (!X || X.type !== 'component' || X.locked || !isPass(doc, X)) return false;
+      if (!X || X.type !== 'component' || PID.isLocked(X, doc) || !isPass(doc, X)) return false;
       const ps = procPorts(doc, X);
       const pin = ps.find(q => q.id === conn.port), pout = ps.find(q => q.id !== conn.port);
       if (!pin || !pout) return false;
@@ -427,7 +427,7 @@
   /** The near component (a pump) moves `shift` against the flow, with what hangs only on it; its other lines follow. */
   function moveBack(doc, pipe, nearId, atStart, ax, u, shift) {
     const c = doc.get(nearId);
-    if (!c || c.type !== 'component' || c.locked || !(PID.Pipes && PID.Pipes.followComponents && PID.app && PID.app.doc === doc)) return false;
+    if (!c || c.type !== 'component' || PID.isLocked(c, doc) || !(PID.Pipes && PID.Pipes.followComponents && PID.app && PID.app.doc === doc)) return false;
     // the other lines at the component must have the straight run it moves into
     for (const p of doc.connectedPipes(c.id)) {
       if (p.id === pipe.id || !isProcPipe(p)) continue;
@@ -585,11 +585,11 @@
     if (!plan) return null;
     if (plan.cost >= 600 && o.warn) o.warn(`The bypass around ${c.tag || 'the valve'} crosses other items; check its route.`);
     const host = doc.get(plan.tA.pipe.id);
-    const byp = doc.add(PID.Model.pipe(plan.points, host.lineType, {
+    const byp = doc.addNew(PID.Model.pipe(plan.points, host.lineType, {
       from: { item: plan.tA.pipe.id, port: 'tee' }, to: { item: plan.tB.pipe.id, port: 'tee' }, arrow: 'none', showLabel: false,
       lineNo: host.lineNo || '', props: PID.clone(host.props || {}),
     }));
-    const valve = doc.add(PID.Model.component(sym, plan.mid[0], plan.mid[1]));
+    const valve = doc.addNew(PID.Model.component(sym, plan.mid[0], plan.mid[1]));
     if (!PID.Pipes.insertInline(valve.id, { pipeId: byp.id, seg: plan.seg, x: plan.mid[0], y: plan.mid[1] })) {
       doc.remove([valve.id]);
       if (o.warn) o.warn(`The ${str((PID.Symbols.get(sym) || {}).name).toLowerCase() || 'valve'} could not be placed on the bypass of ${c.tag}.`);
@@ -684,13 +684,13 @@
     const H = PID.AIEdit && PID.AIEdit._helpers;
     const c = doc.get(cvId);
     if (!H || !H.ops || !H.ops.bypass || !c || !c.tag || !(PID.app && PID.app.doc === doc)) return false;
-    const snap = doc.toJSON();
+    const rev = doc.rev, back = doc.mark();
     try {
       H.ops.bypass(doc, { op: 'bypass', around: c.tag, kind: 'globeValve' }, { doc, warnings: [] });
       return true;
     } catch (e) {
       if (!(e && e.name === 'EditError')) console.error('[PID.Placement] bypass', e);
-      if (JSON.stringify(doc.toJSON().items) !== JSON.stringify(snap.items)) doc.load(PID.clone(snap), 'undo');
+      if (doc.rev !== rev) back();
       return false;
     }
   }
@@ -706,7 +706,7 @@
       const o = p.from && p.from.item === id ? p.to : p.from;
       if (!o || o.port === 'tee') continue;
       const c = doc.get(o.item);
-      if (!c || c.type !== 'component' || out.indexOf(c.id) >= 0 || defOf(doc, c).equipment) continue;
+      if (!c || c.type !== 'component' || out.indexOf(c.id) >= 0 || defOf(doc, c).equipment || PID.isLocked(c, doc)) continue;
       const only = doc.connectedPipes(c.id).every(q => { const e = q.from && q.from.item === c.id ? q.to : q.from; return !e || e.item === id; });
       if (only) out.push(c.id);
     }
@@ -722,7 +722,7 @@
     const isNew = new Set(newIds);
     for (const id of newIds) {
       const it = doc.get(id);
-      if (!it || it.type !== 'component' || it.locked) continue;
+      if (!it || it.type !== 'component' || PID.isLocked(it, doc)) continue;
       const def = defOf(doc, it);
       // drivers (a motor beside its pump: equipment without process nozzles) only when asked (Tidy up layout)
       const driver = !!(opts.drivers && def.equipment && !procPorts(doc, it).length);
@@ -785,12 +785,13 @@
   /** Positions of all automatic line labels: Map pipeId -> {x, y, angle, seg, below}. jumps = Render.computeJumps map
    *  (its .crossings are kept clear). Labels go where they cover no symbol, tag, text, line or other label; the longest
    *  free stretch near the middle of the line is preferred, above (left of) the line before below (right of) it. */
-  function computeLabels(doc, jumps) {
+  function computeLabels(doc, jumps, opts = {}) {
     const out = new Map();
     if (!doc || !doc.items) return out;
-    const pipes = doc.items.filter(p => p.type === 'pipe' && isAutoLabel(p) && p.points && p.points.length >= 2);
+    const skip = opts.skip || (() => false); // items that are not drawn (hidden layers) get no label and are not in the way
+    const pipes = doc.items.filter(p => p.type === 'pipe' && isAutoLabel(p) && p.points && p.points.length >= 2 && !skip(p.id));
     if (!pipes.length) return out;
-    const S = scene(doc);
+    const S = scene(doc, { exclude: opts.skip ? doc.items.map(i => i.id).filter(skip) : [] });
     const crossings = (jumps && jumps.crossings) || new Map();
     const jumpMap = jumps || new Map();
     // spatial pruning: obstacles near each pipe

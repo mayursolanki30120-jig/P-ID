@@ -397,6 +397,11 @@
     return el('ul', { class: `xch-notes ${kind ? 'xch-notes-' + kind : ''}` }, l.slice(0, 8).map(t => el('li', {}, t)), l.length > 8 ? el('li', { class: 'dim' }, `… and ${l.length - 8} more`) : null);
   }
   function intro(text) { return el('p', { class: 'xch-intro' }, text); }
+  /** DEXPI and 3D files do not look at layers; say so when one is hidden or does not print (js/layers-lib.js). */
+  function allLayersNote(d) {
+    const LL = PID.LayerLib;
+    return LL.all(LL.rules(d)).some(l => !l.special && !LL.isPrinted(l)) ? el('div', { class: 'field-hint' }, 'Layers that are hidden or do not print are exported like all others.') : null;
+  }
 
   /* ================================================================================================================
    * DEXPI export / import
@@ -424,7 +429,8 @@
       el('div', { class: 'xch-opts' },
         check('Include P&ID Designer attributes', opts.extensions, 'Symbol, orientation, label and line style per object (set "PIDDesigner"), so this app re-opens the file unchanged. Other DEXPI tools ignore them.', v => { opts.extensions = v; refresh(); }),
         check('Include texts, notes and annotation shapes', opts.annotations, null, v => { opts.annotations = v; refresh(); })),
-      d.data && d.data.sheets && d.data.sheets.list && d.data.sheets.list.length > 1 ? el('div', { class: 'field-hint' }, 'Only the active sheet is exported (one DEXPI drawing per file).') : null);
+      d.data && d.data.sheets && d.data.sheets.list && d.data.sheets.list.length > 1 ? el('div', { class: 'field-hint' }, 'Only the active sheet is exported (one DEXPI drawing per file).') : null,
+      allLayersNote(d));
     return new Promise(resolve => {
       UI.modal({
         title: 'Export DEXPI / Proteus XML', body, width: 560, className: 'xch-modal',
@@ -546,6 +552,8 @@
       const v = X.validate(res.text);
       info.appendChild(stats([['Entities', res.stats.entities], ['Blocks', res.stats.blocks], ['Inserts', res.stats.inserts], ['Layers', res.stats.layers], ['Line types', res.stats.ltypes], ['Size', fmtBytes(res.text.length)]]));
       info.appendChild(el('div', { class: `xch-valid ${v.ok ? 'ok' : 'bad'}`, html: UI.icon(v.ok ? 'check-circle' : 'alert', 14) + `<span>${v.ok ? 'Structure check passed: sections, tables, blocks, polylines and references are consistent.' : PID.escapeHTML('Structure check: ' + v.errors.slice(0, 3).join('; '))}</span>` }));
+      const warn = notes(res.warnings, 'warn');
+      if (warn) info.appendChild(warn);
       const layers = el('div', { class: 'xch-layers' }, res.layers.map(L => el('span', { class: 'xch-layer', title: `${L.count} entities` }, el('i', { style: { background: L.rgb } }), L.name, el('b', {}, String(L.count)))));
       info.appendChild(layers);
     };
@@ -656,7 +664,7 @@
         ['obj', 'OBJ + MTL (.zip)', 'Wavefront OBJ with materials'],
       ], opts.format, v => { opts.format = v; refresh(); })),
       el('div', { class: 'xch-opts' }, check('Include signal lines', opts.signals, 'Instrument signal lines as line primitives (OBJ: thin polylines).', v => { opts.signals = v; refresh(); })),
-      info);
+      info, allLayersNote(doc()));
     refresh();
     return new Promise(resolve => {
       UI.modal({

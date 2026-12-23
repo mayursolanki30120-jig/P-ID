@@ -2390,8 +2390,9 @@
 
   /** Put in-line items on an existing pipe: the pipe keeps its id for the first piece, the rest are new pipes. */
   function applyEdit(ctx, plan, e) {
-    // the preferred piece first, then the other pieces of the same run, until the items fit
-    for (const cand of [e.pipe].concat(e.alts || [])) {
+    // the preferred piece first, then the other pieces of the same run, until the items fit; a locked line is not cut
+    const all = [e.pipe].concat(e.alts || []), free = all.filter(q => !PID.isLocked(q, plan.doc));
+    for (const cand of free) {
       const mark = { items: ctx.items.length, occ: ctx.occ.length, warn: ctx.warnings.length, upd: ctx.updates.length };
       const placed = applyEditOn(ctx, plan, e, cand);
       if (placed >= e.items.length) return;
@@ -2399,7 +2400,7 @@
     }
     const p = e.pipe;
     const tag = c => { const it = c && plan.doc.get(c.item); return it && it.tag ? it.tag : '?'; };
-    ctx.warnings.push(`No room for ${e.items.map(i => i.def.name.toLowerCase()).join(', ')} on line ${p.lineNo || tag(p.from) + ' → ' + tag(p.to)}: the straight runs are taken.`);
+    ctx.warnings.push(`No room for ${e.items.map(i => i.def.name.toLowerCase()).join(', ')} on line ${p.lineNo || tag(p.from) + ' → ' + tag(p.to)}: ${!free.length ? 'it is locked' : free.length < all.length ? 'the straight runs are taken or locked' : 'the straight runs are taken'}.`);
   }
 
   function applyEditOn(ctx, plan, e, p) {
@@ -2427,7 +2428,7 @@
       } else {
         const it = PID.Model.pipe(q.points, p.lineType, {
           id: PID.uid('p'), from: q.from, to: last ? p.to : q.to, arrow: a, lineNo: p.lineNo || '',
-          showLabel: p.showLabel !== false && longest === i, color: p.color || null, width: p.width || null, props: PID.clone(p.props || {}),
+          showLabel: p.showLabel !== false && longest === i, layer: p.layer, color: p.color || null, width: p.width || null, props: PID.clone(p.props || {}),
         });
         ctx.items.push(it);
         list.push({ id: it.id, points: it.points });
@@ -2666,6 +2667,11 @@
     let overlaps = 0;
     const boxes = comps.map(c => ({ c, b: grow(PID.Symbols.bboxWorld(c, PID.Symbols.get(c.symbol)), -1) }));
     for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) if (hit(boxes[i].b, boxes[j].b)) overlaps++;
+    // what is added to a drawing goes on the layer for new items; the pieces of a line that was cut stay on the line's layer
+    if (plan.doc) {
+      const pieces = new Set(Array.from((ctx.splitPieces || new Map()).values(), list => list.map(x => x.id)).flat());
+      for (const it of ctx.items) if (!pieces.has(it.id)) PID.LayerLib.onActive(it, plan.doc);
+    }
     return { ctx, items: ctx.items, updates: ctx.updates, bbox, overlaps, warnings: ctx.warnings };
   }
 

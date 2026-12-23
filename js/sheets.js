@@ -452,7 +452,9 @@
     tb.subtitle = '';
     tb.sheetNo = '';
     sh.revisions = [];
-    if (Array.isArray(sh.notes)) sh.notes = []; // notes belong to the drawing they were written on
+    delete sh.revClouds; // revision clouds and notes belong to the drawing they were made on
+    delete sh.showRevClouds;
+    if (Array.isArray(sh.notes)) sh.notes = [];
     return sh;
   }
 
@@ -707,7 +709,7 @@
     const p = it.props || {};
     const props = symbol === 'conn.continuation' ? { line: str(p.line) } : { stream: str(p.stream) };
     const comp = PID.Model.component(symbol, x, y, { props });
-    tgt.entry.items.push(comp);
+    tgt.entry.items.push(PID.LayerLib.onActive(comp, d));
     link({ sheet: activeId(d), item: it.id }, { sheet: tgt.id, item: comp.id }, { noCommit: true });
     d.dirty = true;
     d.commit(`Add linked connector on ${dwgNo(tgt)}`);

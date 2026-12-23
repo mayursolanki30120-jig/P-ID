@@ -51,5 +51,5 @@ function memoryStorage() {
 }
 
 /** The foundation scripts in index.html order (enough for PID.Model / PID.Doc). */
-export const FOUNDATION = ['js/core.js', 'js/tags-lib.js', 'js/model.js', 'js/symbols/valves.js', 'js/symbols/equipment.js',
+export const FOUNDATION = ['js/core.js', 'js/tags-lib.js', 'js/layers-lib.js', 'js/model.js', 'js/symbols/valves.js', 'js/symbols/equipment.js',
   'js/symbols/vessels.js', 'js/symbols/instruments.js', 'js/symbols/piping.js'];
