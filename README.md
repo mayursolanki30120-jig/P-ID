@@ -340,9 +340,10 @@ listed with the reason and left out; the others still apply.
 | `delete E-202` · `remove line P-1004` | Deletes it; the line through a deleted in-line item or exchanger is joined again (a feed or product connector at the end of the line stays) |
 | `rename T-201 to TK-201` · `change the tag of E-201 to E-210` · `rename line P-1003 to P-2003` | New tag / line number |
 | `move the cooler after the reactor` · `move E-201 between R-201 and E-202` | Takes the item out of its line (the line is joined) and puts it into the other one |
-| `add a PSV on R-201 to flare` · `add a relief valve on T-201 venting to atmosphere, set at 3.5 barg` | PSV on a free top nozzle with a discharge flag |
+| `add a PSV on R-201 to flare` · `add a relief valve on T-201 venting to atmosphere, set at 3.5 barg` · `add a PSV on the P-101 discharge` | Relief valve on a free top nozzle of the vessel, or on a branch off the line, with a discharge flag. You are told when another valve can shut it off |
 | `set line P-1003 size to 4 inch` · `make line P-1002 DN80` · `set FV-101 to fail open` · `set the description of T-101 to feed tank` | Line or item properties |
 | `add a flow meter on line P-1004` · `add a gate valve between T-101 and P-101` · `add a check valve on the P-101B discharge` | In-line item on an existing pipe (a valve for one pump of a parallel pair goes before the common header) |
+| `add a drain on line P-1004 and a vent on T-101` · `add a sample point between R-201 and E-202` · `add a pressure gauge on line P-1003` | Drain, vent, sample point or gauge on a short branch off the line; a vent on a vessel goes on its top |
 
 Several changes can go in one message (`make P-201 duty/standby and rename T-201 to TK-201`).
 

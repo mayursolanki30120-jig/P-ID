@@ -148,32 +148,41 @@
     res.end = { kind: 'loop' };
     return res;
   }
-  /** First walk step where a parallel pump's branch joins (a header tee): {i, at} (at = distance along that pipe) | null. */
-  function headerStep(doc, steps) {
-    const pumpLike = c => !!c && c.type === 'component' && /^Pumps|^Compressors/.test(catOf(doc, c));
+  /** The places of a walk where a branch joins that leads to an item `test` accepts, straight or through in-line items:
+   *  [{i, at, comp}] (i = step, at = distance along its pipe). */
+  function teeSteps(doc, steps, test) {
     const alongOf = (pts, pt) => { for (const sg of segsOf(pts)) { const d = G.distToSegment(pt, sg.a, sg.b); if (d.d < 1) return sg.base + d.t * sg.len; } return null; };
-    for (let i = 0; i < steps.length; i++) {
-      for (const t of teesOn(doc, steps[i].pipe.id)) {
+    const out = [];
+    steps.forEach((s, i) => {
+      for (const t of teesOn(doc, s.pipe.id)) {
         if (!isProc(t.pipe) || t.pipe.lineType === 'connection') continue;
-        const o = t.pipe[t.end === 'from' ? 'to' : 'from'];
-        if (!o || o.port === 'tee') continue;
-        const c = doc.get(o.item);
-        let hit = pumpLike(c);
-        if (!hit && c && c.type === 'component' && isPass(doc, c)) {
-          const q = procPorts(doc, c).find(p => p.id !== o.port);
-          const r = q ? sideRun(doc, c.id, q.id) : null;
-          hit = !!(r && r.end.kind === 'comp' && pumpLike(r.end.comp));
-        }
-        if (hit) { const at = alongOf(steps[i].pipe.points, t.pt); if (at != null) return { i, at }; }
+        const o = t.pipe[t.end === 'from' ? 'to' : 'from'], c = o && o.port !== 'tee' ? doc.get(o.item) : null;
+        if (!c || c.type !== 'component') continue;
+        const q = isPass(doc, c) ? procPorts(doc, c).find(p => p.id !== o.port) : null, r = q ? sideRun(doc, c.id, q.id) : { items: [], end: {} };
+        const hit = [c].concat(r.items, r.end.comp || []).find(test), at = hit ? alongOf(s.pipe.points, t.pt) : null;
+        if (at != null) out.push({ i, at, comp: hit });
       }
-    }
-    return null;
+    });
+    return out;
   }
+  const isPump = (doc, c) => /^Pumps|^Compressors/.test(catOf(doc, c));
+  /** First walk step where a parallel pump's branch joins (a header tee) | null. */
+  const headerStep = (doc, steps) => teeSteps(doc, steps, c => isPump(doc, c))[0] || null;
+  /** A valve that can be shut? shutAt = the first step behind one (all steps: there is none). */
+  const canShut = (doc, c) => !!c && (ISO_VALVES.test(c.symbol) || /Actuated/.test(catOf(doc, c)));
+  const shutAt = (doc, steps) => { const k = steps.findIndex((s, i) => i > 0 && canShut(doc, doc.get(s.near))); return k < 0 ? steps.length : k; };
+  /** The relief valves on the line at a port that nothing can shut off from the item. */
+  function openReliefs(doc, compId, portId) {
+    const run = sideRun(doc, compId, portId), k = shutAt(doc, run.steps), isRelief = c => /^relief\./.test(c.symbol);
+    const own = k === run.steps.length ? run.items.concat(run.end.comp || []).filter(isRelief) : [];
+    return own.concat(teeSteps(doc, run.steps.slice(0, k), isRelief).map(x => x.comp));
+  }
+  const shutOff = (doc, valve, relief, c) => `${nameOf(doc, valve)} can shut ${nameOf(doc, relief)} off from ${c.tag}. Move it behind ${nameOf(doc, relief)}, or keep it locked open.`;
   /** Is this pump / compressor side part of a parallel group (another pump's branch joins its line)? */
   function inParallelGroup(doc, tag, side) {
     const c = findComp(doc, tag);
-    if (!c || !/^Pumps|^Compressors/.test(catOf(doc, c))) return false;
-    const fp = flowPorts(doc, c, side === 'in' ? 'in' : 'out');
+    if (!c || !isPump(doc, c)) return false;
+    const fp = sideLines(doc, c, [side === 'in' ? 'in' : 'out']);
     return !!(fp.length && headerStep(doc, sideRun(doc, c.id, fp[0].port.id).steps));
   }
   /** Ports of a component where process flow leaves ('out') or enters ('in'), from the attached pipes' direction. */
@@ -189,6 +198,16 @@
     // main process lines before utility lines; then by port name ('out', 'discharge' first)
     const rank = x => (x.main ? 0 : 2) + (/^(out|in)$/.test(x.port.id) ? 0 : 1);
     return out.sort((a, b) => rank(a) - rank(b));
+  }
+  /** Those connections for a command that says "outlet" or "inlet", with their side: the process first, then the lines to
+   *  a vent, drain or gauge; one to a relief valve only when `relief` is set. */
+  function sideLines(doc, c, sides, relief) {
+    const use = x => {
+      const r = sideRun(doc, c.id, x.port.id), ids = r.items.concat(r.end.comp || []).map(i => i.symbol);
+      return ids.some(s => /^relief\./.test(s)) ? 2 : ids.some(s => BRANCH.test(s)) ? 1 : 0;
+    };
+    return sides.flatMap(side => flowPorts(doc, c, side).map(x => Object.assign({ side, use: use(x) }, x)))
+      .filter(x => relief || x.use < 2).sort((a, b) => a.use - b.use || b.main - a.main);
   }
   /** 'P-101 discharge' / 'T-101 outlet' / {tag, side} -> {comp, side:'in'|'out'|null} | null. */
   function parseSideRef(doc, ref) {
@@ -445,6 +464,11 @@
     const K = t => up(t).replace(/[\s-]/g, '');
     const has = t => tags.has(K(t));
     const hasLine = no => lineNos.has(up(no)) || pipesByLine(doc, no).length > 0;
+    // what an item is put on: "TAG", "TAG side", a line number or {from, to}
+    const checkOn = (on, err) => {
+      if (isObj(on) && on.from && on.to) { for (const k of ['from', 'to']) if (!has(refTag(on[k]))) err(`${refTag(on[k])} is not on the drawing.`); }
+      else if (!has(refTag(on)) && !hasLine(isObj(on) ? on.lineNo || on.line : on)) err(`${isObj(on) ? JSON.stringify(on) : on} is not a tag or line number on the drawing.`);
+    };
     const refTag = r => (isObj(r) ? str(r.ref || r.tag) : str(r).replace(/\s+(discharge|outlet|out|delivery|downstream|suction|inlet|in|upstream|feed|top|bottom|overhead)(\s+(side|line|nozzle))?\s*$/i, '')).trim();
     list.forEach((raw, i) => {
       const o = normOp(raw);
@@ -489,12 +513,10 @@
           const sym = resolveSym(o.kind);
           const def = sym && PID.Symbols.get(sym);
           if (!def) { err(`unknown item kind "${str(o.kind)}".`); break; }
-          const branch = /^relief\.|^pipe\.(vent|drain)$|^elem\.gauge|^elem\.sample$/.test(sym);
-          if (!def.inline && !branch) err(`a ${def.name.toLowerCase()} cannot be put into a line.`);
+          if (!def.inline && !BRANCH.test(sym)) err(`a ${def.name.toLowerCase()} cannot be put into a line.`);
           const on = o.on || (o.from && o.to ? { from: o.from, to: o.to } : null);
           if (!on) { err('"on" is missing (a line number, "P-101 discharge" or {from, to}).'); break; }
-          if (isObj(on) && on.from && on.to) { for (const k of ['from', 'to']) if (!has(refTag(on[k]))) err(`${refTag(on[k])} is not on the drawing.`); }
-          else if (!has(refTag(on)) && !hasLine(isObj(on) ? on.lineNo || on.line : on)) err(`${isObj(on) ? JSON.stringify(on) : on} is not a tag or line number on the drawing.`);
+          checkOn(on, err);
           if (o.tag) { if (has(o.tag)) err(`${o.tag} is already used on the drawing.`); else tags.set(K(o.tag), { tag: o.tag }); }
           break;
         }
@@ -534,7 +556,7 @@
           break;
         case 'relief':
           if (!o.on) { err('"on" is missing.'); break; }
-          if (!has(refTag(o.on))) err(`${refTag(o.on)} is not on the drawing.`);
+          checkOn(o.on, err);
           if (o.tag && has(o.tag)) err(`${o.tag} is already used on the drawing.`);
           break;
         case 'checkFix':
@@ -585,15 +607,20 @@
     if (r.instruments) what.push(`${r.instruments} instrument${r.instruments === 1 ? '' : 's'}`);
     if (r.inline) what.push(`${r.inline} in-line item${r.inline === 1 ? '' : 's'}`);
     if (r.lines) what.push(`${r.lines} line${r.lines === 1 ? '' : 's'}`);
+    const onLines = added.filter(i => i.type === 'component' && BRANCH.test(i.symbol) && !defOf(doc, i).inline).map(i => kindName(doc, i));
+    for (const k of new Set(onLines)) { const n = onLines.filter(x => x === k).length; what.push(`${n} ${k}${n === 1 ? '' : 's'}`); }
     const list = tagged.slice(0, 6).join(', ') + (tagged.length > 6 ? ` +${tagged.length - 6}` : '');
     return { text: `Add ${what.join(', ') || 'items'}${list ? ': ' + list : ''}`, kind: 'add' };
   };
   H.connect = (doc, o, ctx) => {
     const L = { from: o.from, to: o.to };
     for (const k of ['inline', 'lineType', 'fluid', 'size', 'lineNo']) if (o[k] !== undefined) L[k] = o[k];
-    layoutAppend(doc, { equipment: [], lines: [L], instruments: [] }, ctx);
+    const { res } = layoutAppend(doc, { equipment: [], lines: [L], instruments: [] }, ctx);
     const nm = r => (isObj(r) ? `${r.ref}${r.port ? ' ' + r.port : ''}` : str(r));
-    return { text: `New line ${nm(o.from)} → ${nm(o.to)}${arr(o.inline).length ? ' with ' + arr(o.inline).map(x => str(isObj(x) ? x.kind : x)).join(', ') : ''}`, kind: 'add' };
+    const ends = `${nm(o.from)} → ${nm(o.to)}`, items = arr(o.inline).map(x => str(isObj(x) ? x.kind : x)).join(', ');
+    // connected already: the items went onto that line
+    if (res.report && !res.report.lines) return { text: `On the line ${ends}: ${items}`, kind: 'add' };
+    return { text: `New line ${ends}${items ? ' with ' + items : ''}`, kind: 'add' };
   };
 
   /* ---------- remove ---------- */
@@ -796,20 +823,69 @@
 
   /* ---------- insertInline ---------- */
 
+  /** Items that hang on a short branch off a line (a rupture disc is the one that sits in it). */
   const BRANCH = /^relief\.|^pipe\.(vent|drain)$|^elem\.gauge|^elem\.sample$/;
+  const sideName = (doc, c, side) => (isPump(doc, c) ? { in: 'suction', out: 'discharge' } : { in: 'inlet', out: 'outlet' })[side];
+  /** A relief valve or vent goes on the item itself, not on a line: a vessel, or its top. */
+  const onItself = (doc, ref) => !!ref && (!ref.side || /^(top|overhead)$/.test(ref.word)) && !!defOf(doc, ref.comp).equipment && !isPump(doc, ref.comp);
+  /** The connection that "TAG side" names: {port, pipe, end, main, side}. "top" and "bottom" are the nozzle there, when
+   *  the item has one; every other word goes by the flow. */
+  function connectionAt(doc, ref) {
+    const c = ref.comp, dir = { top: 'N', overhead: 'N', bottom: 'S' }[ref.word], nozzle = procPorts(doc, c).some(p => p.dir === dir);
+    const hit = sideLines(doc, c, nozzle ? ['out', 'in'] : [ref.side || 'out'], nozzle).find(x => !nozzle || x.port.dir === dir);
+    if (!hit) fail(`${c.tag} has no ${nozzle ? 'line at its ' + (dir === 'N' ? 'top' : 'bottom') : sideName(doc, c, ref.side || 'out') + ' line'}.`);
+    return hit;
+  }
+  /** The process-line pieces that {from, to} or a line number names, the longest first. */
+  function namedPieces(doc, on) {
+    const byLength = list => list.slice().sort((x, y) => lenOf(y.points) - lenOf(x.points));
+    if (isObj(on) && on.from && on.to) {
+      const a = parseSideRef(doc, on.from), b = parseSideRef(doc, on.to);
+      if (!a || !b) fail('the line ends are not on the drawing.');
+      const path = pathBetween(doc, a.comp, b.comp) || pathBetween(doc, b.comp, a.comp);
+      if (!path) fail(`${a.comp.tag} and ${b.comp.tag} are not connected by a line.`);
+      return { pieces: byLength(path), where: `between ${a.comp.tag} and ${b.comp.tag}` };
+    }
+    const no = isObj(on) ? on.lineNo || on.line : on, pieces = byLength(pipesByLine(doc, no).filter(isProc));
+    if (!pieces.length) fail(`${no} is not a tag or line number on the drawing.`);
+    return { pieces, where: `on line ${no}` };
+  }
+  /** The pieces of the line that "TAG side" names, the nearest first; valve = the first one that can be shut, k = the
+   *  number of pieces before it. */
+  function sidePieces(doc, ref) {
+    const at = connectionAt(doc, ref), steps = sideRun(doc, ref.comp.id, at.port.id).steps, k = shutAt(doc, steps);
+    return { pieces: steps.map(s => s.pipe), k, valve: k < steps.length ? doc.get(steps[k].near) : null, where: `on the ${sideName(doc, ref.comp, at.side)} of ${ref.comp.tag}` };
+  }
+  /** Put an item on a short branch off a line (AutoDraw): {item, where}. A relief valve goes before the first valve that
+   *  can be shut, or it is said that this valve can shut it off. */
+  function onBranch(doc, on, sym, o, ctx) {
+    const ref = parseSideRef(doc, on), n = ctx.warnings.length, { pieces, where, valve, k } = ref ? sidePieces(doc, ref) : namedPieces(doc, on);
+    const parts = valve && /^relief\./.test(sym) ? [pieces.slice(0, k), pieces.slice(k)] : [pieces];
+    for (const part of parts) {
+      const edits = [{ pipes: part.map(p => p.id), inline: [{ kind: sym, tag: o.tag, props: o.props }] }];
+      const item = layoutAppend(doc, { equipment: [], lines: [], instruments: [], edits }, ctx).added.find(i => i.type === 'component');
+      if (item && part !== parts[0]) ctx.warnings.push(shutOff(doc, valve, item, ref.comp));
+      if (item) return { item, where };
+      ctx.warnings.length = n;
+    }
+    return fail(`no horizontal piece of the line is long enough for a ${PID.Symbols.get(sym).name.toLowerCase()} ${where}.`);
+  }
+  /** Put a relief valve or vent on a free top nozzle of a vessel, else on the line there (js/quality.js): {item, where}. */
+  function onVessel(doc, c, sym) {
+    needLive(doc);
+    const r = PID.Placement ? PID.Placement.addRelief(doc, c.id, { symbol: sym }) : null;
+    if (!r) fail(`there is no free top nozzle or clear spot on ${c.tag} for a ${PID.Symbols.get(sym).name.toLowerCase()}.`);
+    return { item: r.psv, where: `on ${c.tag}` };
+  }
   H.insertInline = (doc, o, ctx) => {
     const sym = resolveSym(o.kind);
     const def = sym && PID.Symbols.get(sym);
     if (!def) fail(`unknown item kind "${str(o.kind)}".`);
-    const on = o.on || (o.from && o.to ? { from: o.from, to: o.to } : null);
-    // relief device on a vessel -> relief op; branch items on a line -> AutoDraw edits
-    if (BRANCH.test(sym)) {
-      const ref = parseSideRef(doc, on);
-      if (ref && !ref.side && /^relief\./.test(sym) && defOf(doc, ref.comp).equipment) return H.relief(doc, { on: ref.comp.tag, kind: o.kind, tag: o.tag, to: o.to }, ctx);
-      if (ref) {
-        layoutAppend(doc, { equipment: [], lines: [], instruments: [], edits: [{ on: ref.comp.tag, side: ref.side || 'out', inline: [{ kind: sym, tag: o.tag }] }] }, ctx);
-        return { text: `${def.name} on the ${ref.side === 'in' ? 'inlet' : 'outlet'} of ${ref.comp.tag}`, kind: 'add' };
-      }
+    const on = o.on || (o.from && o.to ? { from: o.from, to: o.to } : null), ref = parseSideRef(doc, on);
+    if (/^relief\.|^pipe\.vent$/.test(sym) && (onItself(doc, ref) || !def.inline)) return H.relief(doc, Object.assign({}, o, { on, to: o.on ? o.to : '' }), ctx);
+    if (BRANCH.test(sym) && !def.inline) {
+      const { item, where } = onBranch(doc, on, sym, o, ctx);
+      return { text: `${def.name}${item.tag ? ' ' + item.tag : ''} ${where}`, kind: 'add', focus: [item.id] };
     }
     needLive(doc);
     const over = { props: Object.assign({}, isObj(o.props) ? o.props : {}) };
@@ -817,64 +893,50 @@
     if (/Actuated/.test(def.category) && over.props.fail === undefined) over.props.fail = 'FC';
     if (over.props.fail) over.props.fail = failCode(over.props.fail);
     const name = def.name.toLowerCase();
-    let pieces = [], where = '', pref = 'middle', hdr = null;
-    if (isObj(on) && on.from && on.to) {
-      const a = parseSideRef(doc, on.from), b = parseSideRef(doc, on.to);
-      if (!a || !b) fail('the line ends are not on the drawing.');
-      const path = pathBetween(doc, a.comp, b.comp) || pathBetween(doc, b.comp, a.comp);
-      if (!path) fail(`${a.comp.tag} and ${b.comp.tag} are not connected by a line.`);
-      pieces = path.slice().sort((x, y) => lenOf(y.points) - lenOf(x.points));
-      where = `between ${a.comp.tag} and ${b.comp.tag}`;
-    } else {
-      const ref = parseSideRef(doc, on);
-      if (ref) {
-        const c = ref.comp;
-        const side = ref.side || 'out';
-        const fp = flowPorts(doc, c, side);
-        if (!fp.length) fail(`${c.tag} has no ${side === 'in' ? 'inlet' : 'outlet'} line.`);
-        const run = sideRun(doc, c.id, fp[0].port.id);
-        const steps = run.steps;
-        // after a check valve that is already there (pump -> check -> gate), a new check valve nearest the pump
-        let k = 0;
-        if (!/^valve\.check|^valve\.stopcheck/.test(sym)) {
-          for (let i = 0; i < run.items.length; i++) if (LOCAL_ITEMS.test(run.items[i].symbol)) k = i + 1; else break;
-        }
-        // a pump in a parallel group: its own valves go before the point where the other pump's branch joins
-        hdr = /^Pumps|^Compressors/.test(catOf(doc, c)) && /^valve\./.test(sym) ? headerStep(doc, steps) : null;
-        if (hdr) hdr = Object.assign(hdr, { pipe: steps[hdr.i].pipe.id, fromStart: steps[hdr.i].end === 'from' });
-        // quality (js/quality.js): a check valve goes right at a pump discharge, before any control valve; the next
-        // in-line items slide downstream when the first piece is too short
-        const pumpCheck = /^valve\.(check|stopcheck)$/.test(sym) && side === 'out' && /^Pumps|^Compressors/.test(catOf(doc, c)) && steps.length > 0;
-        if (pumpCheck && PID.Placement && PID.Placement.makeRoom) safe(() => PID.Placement.makeRoom(doc, steps[0].pipe.id, c.id, sym, { gap: 18 }), false);
-        pieces = steps.slice(Math.min(k, steps.length - 1), hdr ? hdr.i + 1 : undefined).map(s => s.pipe);
-        if (!pieces.length && !hdr) pieces = steps.map(s => s.pipe);
-        if (pumpCheck && PID.Placement) {
-          const cvAt = run.items.findIndex(it => /Actuated/.test(catOf(doc, it)));
-          if (cvAt >= 0 && cvAt + 1 < pieces.length) pieces = pieces.slice(0, cvAt + 1);
-        }
-        const first = steps[Math.min(k, steps.length - 1)];
-        // near the component end of the first piece (flow order)
-        if (first && first.end === 'from') pref = 'start'; else if (first) pref = 'end';
-        where = `${side === 'in' ? 'inlet' : (/^Pumps|^Compressors/.test(catOf(doc, c)) ? 'discharge' : 'outlet')} of ${c.tag}`;
-        if (side === 'in' && /^Pumps|^Compressors/.test(catOf(doc, c))) where = `suction of ${c.tag}`;
-      } else {
-        const no = isObj(on) ? on.lineNo || on.line : on;
-        pieces = pipesByLine(doc, no).filter(isProc).sort((x, y) => lenOf(y.points) - lenOf(x.points));
-        if (!pieces.length) fail(`${no} is not a tag or line number on the drawing.`);
-        where = `on line ${no}`;
+    let pieces = [], where = '', pref = 'middle', hdr = null, reliefs = () => [];
+    if (!ref) ({ pieces, where } = namedPieces(doc, on));
+    else {
+      const c = ref.comp, at = connectionAt(doc, ref), side = at.side;
+      const run = sideRun(doc, c.id, at.port.id);
+      const steps = run.steps;
+      // after a check valve that is already there (pump -> check -> gate), a new check valve nearest the pump
+      let k = 0;
+      if (!/^valve\.check|^valve\.stopcheck/.test(sym)) {
+        for (let i = 0; i < run.items.length; i++) if (LOCAL_ITEMS.test(run.items[i].symbol)) k = i + 1; else break;
       }
+      // a pump in a parallel group: its own valves go before the point where the other pump's branch joins
+      hdr = isPump(doc, c) && /^valve\./.test(sym) ? headerStep(doc, steps) : null;
+      if (hdr) hdr = Object.assign(hdr, { pipe: steps[hdr.i].pipe.id, fromStart: steps[hdr.i].end === 'from' });
+      // quality (js/quality.js): a check valve goes right at a pump discharge, before any control valve; the next
+      // in-line items slide downstream when the first piece is too short
+      const pumpCheck = /^valve\.(check|stopcheck)$/.test(sym) && side === 'out' && isPump(doc, c) && steps.length > 0;
+      if (pumpCheck && PID.Placement && PID.Placement.makeRoom) safe(() => PID.Placement.makeRoom(doc, steps[0].pipe.id, c.id, sym, { gap: 18 }), false);
+      pieces = steps.slice(Math.min(k, steps.length - 1), hdr ? hdr.i + 1 : undefined).map(s => s.pipe);
+      if (!pieces.length && !hdr) pieces = steps.map(s => s.pipe);
+      if (pumpCheck && PID.Placement) {
+        const cvAt = run.items.findIndex(it => /Actuated/.test(catOf(doc, it)));
+        if (cvAt >= 0 && cvAt + 1 < pieces.length) pieces = pieces.slice(0, cvAt + 1);
+      }
+      const first = steps[Math.min(k, steps.length - 1)];
+      // near the component end of the first piece (flow order)
+      if (first && first.end === 'from') pref = 'start'; else if (first) pref = 'end';
+      where = `on the ${sideName(doc, c, side)} of ${c.tag}`;
+      if (canShut(doc, { symbol: sym })) reliefs = () => openReliefs(doc, c.id, at.port.id);
     }
     const free = pieces.filter(p => !PID.isLocked(doc.get(p.id), doc));
-    if (pieces.length && !free.length) fail(`${/^on line /.test(where) ? where.slice(3) : 'the line ' + (/^between/.test(where) ? where : 'at the ' + where)} is locked. Unlock it or its layer first.`);
+    if (pieces.length && !free.length) fail(`${/^on line /.test(where) ? where.slice(3) : 'the line ' + where.replace(/^on the/, 'at the')} is locked. Unlock it or its layer first.`);
+    const open = reliefs();
     for (const p of free) {
       const before = hdr && hdr.pipe === p.id ? { at: hdr.at, fromStart: hdr.fromStart } : null;
       const r = insertOn(doc, p.id, sym, p === pieces[0] ? pref : 'middle', { overrides: over, before });
       if (r) {
+        const still = reliefs().map(x => x.id);
+        for (const x of open) if (!still.includes(x.id)) ctx.warnings.push(shutOff(doc, r.comp, x, ref.comp));
         const t = r.comp.tag ? ' ' + r.comp.tag : '';
-        return { text: `${def.name}${t} ${/^(between|on)/.test(where) ? where : 'on the ' + where}${p.lineNo ? ' (line ' + p.lineNo + ')' : ''}`, kind: 'add', focus: [r.comp.id] };
+        return { text: `${def.name}${t} ${where}${p.lineNo && !where.endsWith(p.lineNo) ? ' (line ' + p.lineNo + ')' : ''}`, kind: 'add', focus: [r.comp.id] };
       }
     }
-    if (hdr) fail(`no room for a ${name} on the ${where} before it joins the common header of the parallel pumps.`);
+    if (hdr) fail(`no room for a ${name} ${where} before it joins the common header of the parallel pumps.`);
     fail(`no free straight run for a ${name} ${where}${free.length < pieces.length ? ' (locked pieces are not cut)' : ''}.`);
     return null;
   };
@@ -1024,7 +1086,7 @@
     const A = comp(doc, o.tag);
     const n = Math.max(2, Math.min(4, Math.round(+o.count || 2)));
     const standby = o.standby !== false;
-    const fin = flowPorts(doc, A, 'in').filter(x => x.main), fout = flowPorts(doc, A, 'out').filter(x => x.main);
+    const fin = sideLines(doc, A, ['in']).filter(x => x.main), fout = sideLines(doc, A, ['out']).filter(x => x.main);
     if (!fin.length || !fout.length) fail(`${A.tag} needs a connected inlet and outlet line to be put in parallel.`);
     const inRun = sideRun(doc, A.id, fin[0].port.id), outRun = sideRun(doc, A.id, fout[0].port.id);
     const lead = run => { let k = 0; for (const it of run.items) { if (LOCAL_ITEMS.test(it.symbol)) k++; else break; } return Math.min(k, run.steps.length - 1); };
@@ -1105,9 +1167,9 @@
   /* ---------- reconnect (move an item into another line / re-attach a line end) ---------- */
 
   function targetPieces(doc, R, side) {
-    const fps = flowPorts(doc, R, side).filter(x => x.main);
+    const fps = sideLines(doc, R, [side]).filter(x => x.main);
     const out = [];
-    for (const fp of fps) {
+    for (const fp of fps.filter(x => x.use === fps[0].use)) {
       const run = sideRun(doc, R.id, fp.port.id);
       for (const s of run.steps) out.push({ pipe: s.pipe, run });
     }
@@ -1259,26 +1321,15 @@
   /* ---------- relief ---------- */
 
   H.relief = (doc, o, ctx) => {
-    const ref = parseSideRef(doc, o.on);
-    if (!ref) fail(`${o.on} is not on the drawing.`);
-    const c = ref.comp;
-    const sym = resolveSym(o.kind || 'psv') || 'relief.psv';
-    if (ref.side || !defOf(doc, c).equipment) {
-      // a relief valve on a line: AutoDraw puts it on a short branch
-      return H.insertInline(doc, { on: `${c.tag} ${ref.side === 'in' ? 'inlet' : 'outlet'}`, kind: sym, tag: o.tag }, ctx);
-    }
-    needLive(doc);
-    const rule = PID.Lint && PID.Lint.RULES && PID.Lint.RULES.find(r => r.id === 'vessel.relief');
-    if (!rule || !rule.fix) fail('the drawing check (relief placement) is not loaded.');
-    const before = new Set(doc.components().map(x => x.id));
-    if (!rule.fix(doc, { items: [c.id], data: null })) fail(`there is no free top nozzle or clear spot on ${c.tag} for a relief valve.`);
-    const psv = doc.components().find(x => !before.has(x.id) && /^relief\./.test(x.symbol));
-    if (!psv) fail('the relief valve could not be placed.');
-    const patch = { props: {} };
-    if (sym !== 'relief.psv' && PID.Symbols.get(sym) && /^relief\.(prv|psv)/.test(sym)) patch.symbol = sym;
-    if (o.tag) { patch.tag = up(o.tag); }
-    if (o.set || o.setp || o.setPressure) patch.props.setp = str(o.set || o.setp || o.setPressure);
-    if (!Object.keys(patch.props).length) delete patch.props;
+    const ref = parseSideRef(doc, o.on), sym = resolveSym(o.kind || 'psv') || 'relief.psv', def = PID.Symbols.get(sym);
+    if (!/^relief\.|^pipe\.vent$/.test(sym)) fail(`a ${def.name.toLowerCase()} does not relieve pressure.`);
+    const props = Object.assign({}, isObj(o.props) ? o.props : {}), set = o.set || o.setp || o.setPressure;
+    if (set) props.setp = str(set);
+    if (def.inline && !onItself(doc, ref)) return H.insertInline(doc, { on: o.on, kind: sym, tag: o.tag, props }, ctx); // a rupture disc in a line
+    const { item: psv, where } = onItself(doc, ref) ? onVessel(doc, ref.comp, sym) : onBranch(doc, o.on, sym, { tag: o.tag, props }, ctx);
+    const patch = {};
+    if (o.tag) patch.tag = up(o.tag);
+    if (Object.keys(props).length) patch.props = props;
     if (Object.keys(patch).length) doc.update(psv.id, patch);
     const focus = [psv.id];
     let dest = '';
@@ -1315,13 +1366,13 @@
         const tail = portsOf(doc, flag).find(p => p.id === 'tail');
         if (tail && (Math.abs(tail.x - tip[0]) > 0.5 || Math.abs(tail.y - tip[1]) > 0.5)) doc.update(flag.id, { x: flag.x + (tip[0] - tail.x), y: flag.y + (tip[1] - tail.y) });
         doc.addNew(PID.Model.pipe(simplify(t.pts), 'process', { from: { item: psv.id, port: 'out' }, to: { item: flag.id, port: 'tail' }, arrow: 'end', showLabel: false }));
-        if (best.score >= 10) ctx.warnings.push(`The "${text}" flag of the relief valve on ${c.tag} is close to other items; check the layout.`);
+        if (best.score >= 10) ctx.warnings.push(`The "${text}" flag of the relief valve ${where} is close to other items; check the layout.`);
         focus.push(flag.id);
         dest = ` discharging ${text.toLowerCase()}`;
       }
     }
     const p2 = doc.get(psv.id);
-    return { text: `${defOf(doc, p2).name}${p2.tag ? ' ' + p2.tag : ''} on ${c.tag}${patch.props && patch.props.setp ? ' set at ' + patch.props.setp : ''}${dest}`, kind: 'add', focus };
+    return { text: `${defOf(doc, p2).name}${p2.tag ? ' ' + p2.tag : ''} ${where}${props.setp ? ' set at ' + props.setp : ''}${dest}`, kind: 'add', focus };
   };
 
   /* ---------- checkFix ---------- */
@@ -1767,7 +1818,7 @@
               lineNo: { type: 'string', description: 'remove / rename / set on a line: existing line number, e.g. "P-1003".' },
               to: { type: 'string', description: 'rename: the new tag or line number. relief: where it discharges ("FLARE", "ATMOSPHERE"). reconnect with line: the new end ("T-101 top").' },
               props: { type: 'object', description: 'set: properties, e.g. {"size":"4\\""} or {"fluid":"CW"} for lines; {"desc":"FEED PUMP"}, {"fail":"FO"}, {"setp":"10 BARG"} for items.' },
-              on: { anyOf: [ref, { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] }], description: 'insertInline: a line number, "TAG side" or {from, to}. relief: the vessel tag.' },
+              on: { anyOf: [ref, { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] }], description: 'insertInline: a line number, "TAG side" or {from, to}; a vent also on a vessel ("T-101"). relief: the vessel tag, or a line as for insertInline.' },
               kind: { type: 'string', description: 'insertInline / bypass / relief: item kind (gateValve, globeValve, ballValve, checkValve, controlValve, strainer, reducer, flowMeter, orifice, psv …) or an exact symbol id.' },
               around: { type: 'string', description: 'bypass: tag of the in-line item (usually a control valve) the bypass goes around.' },
               blocks: { type: 'boolean', description: 'bypass: also add block valves on both sides (default: yes for control valves without them).' },

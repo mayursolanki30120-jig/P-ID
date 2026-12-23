@@ -658,7 +658,8 @@ text ──► PID.AIClaude.request (Claude) ┘                    └► PID.A
                   transmitter?: false, signal?: <signal lineType> }],
   offPage?: [{ text: 'COOLING WATER', ref: 'FROM UTILITIES', dir: 'in'|'out', to|from: <ref>,
                place?: 'edge'|'local', lineType?, inline? }],
-  edits?: [{ on: 'P-101', side: 'out'|'in', inline: [...] }],      // put items onto an existing pipe run (append mode)
+  edits?: [{ on: 'P-101', side: 'out'|'in', inline: [...] }        // put items onto an existing pipe run (append mode)
+         | { pipes: [ids], inline: [...] }],                       //   or onto the first of these pipes that has room
   notes?: [string] }
 ```
 * Port aliases on `{ref, port}`: real port names or `top, bottom, overhead, shell, tube, jacket, reflux, feed, suction,
@@ -756,12 +757,18 @@ Load order: `… js/ai/claude.js, js/ai/edit.js, js/ai/review.js, js/chat.js …
 {op:'set', tag|lineNo, props}               desc, fail (FO/FC/FL), setp, size (normalised 4" / DN100), spec, fluid, insulation, lineType …
 {op:'insertInline', on, kind, tag?, props?} on = line number | 'TAG side' ('P-101 discharge') | {from, to}; a valve on the
                                             side of a pump in a parallel group goes before the common header tee
-                                            (`headerStep`), or the op fails with "no room … before it joins the header"
+                                            (`headerStep`), or the op fails with "no room … before it joins the header".
+                                            A drain, vent, gauge, sample point or relief valve (AutoDraw `goesOnBranch`)
+                                            goes on a short branch off a horizontal piece (`placeBranchItems`); a vent on
+                                            a vessel goes on its top. 'T-101 bottom' = its line at that nozzle; the line to a
+                                            relief valve is never 'the outlet' (`sideLines`). A warning says when the new
+                                            valve can shut a relief valve off (`openReliefs`, `shutOff`)
 {op:'bypass', around, kind='globeValve', blocks?}            block valves added automatically for control valves
 {op:'replaceWithParallel', tag, count=2, standby=true}        P-101 -> P-101A/B, common headers (tee up to 84 units out on
                                             the first straight run), the pump's valves repeated on each new branch
 {op:'reconnect', tag, after|before|between:[a,b]} | {op:'reconnect', line, end, to}
-{op:'relief', on, kind='psv', to?:'FLARE'|'ATMOSPHERE'|text, tag?, set?}   uses the Lint vessel.relief placement + a flag
+{op:'relief', on, kind='psv', to?:'FLARE'|'ATMOSPHERE'|text, tag?, set?}   any `relief.*` symbol; on a vessel with the
+                                            Lint vessel.relief placement, or on a line (`on` as for insertInline); + a flag
 {op:'checkFix', rule, items}                PID.Lint fix (pump.checkValve / cv.bypass / vessel.relief fall back to the ops above)
 ```
 Aliases: delete, move, insert, parallel, psv, update, lintFix. API: `validate(ops,{doc})`, `preview(ops)` (dry run on the open

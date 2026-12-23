@@ -432,6 +432,8 @@
   const isColumnDef = def => /^column\./.test(def.id) || def.id === 'scrubber';
   const isCondenserLike = n => n.def.id === 'hx.condenser' || /condens/i.test(n.name);
   const isReboilerLike = n => n.def.id === 'hx.kettle' || /reboil/i.test(n.name);
+  /** Not part of the line but on a short branch off it: a drain, vent, gauge, sample point or relief valve. */
+  const goesOnBranch = def => !def.inline || processPorts(def).length < 2;
   const isControlValveDef = def => !!def && (VALVE_KINDS.test(def.id) || (def.ports || []).some(p => p.id === 'sig' && def.inline && /Actuated/.test(catOf(def))));
 
   /** Fluid code for automatic line numbers. */
@@ -644,7 +646,7 @@
         const sym = resolveSymbol(o.kind || o.type || o.symbol);
         const def = sym && PID.Symbols.get(sym);
         if (!def) { warnings.push(`Line ${i + 1}: unknown in-line item "${o.kind}" ignored.`); return; }
-        if (!def.inline || processPorts(def).length < 2) {
+        if (goesOnBranch(def)) {
           inline.push({ sym, def, tag: str(o.tag).trim().toUpperCase(), props: isObj(o.props) ? o.props : {}, branch: true, src: o });
           return;
         }
@@ -745,7 +747,10 @@
   function validate(topology, opts) {
     const N = normalize(topology, opts || {});
     if (!N.errors.length && !N.nodes.some(n => n.kind === 'equip') && !N.lines.length && !N.instruments.length) {
-      N.errors.push('Nothing to draw: the topology has no equipment, lines or instruments.');
+      // items for lines that are drawn already are enough, when there is such a line
+      const on = N.doc ? arr(topology && topology.edits).filter(isObj).map(E => str(E.on)) : [];
+      if (!on.length) N.errors.push('Nothing to draw: the topology has no equipment, lines or instruments.');
+      else if (!on.some(t => N.doc.findByTag(t))) N.errors.push(`${on.join(', ')}: not on the drawing.`);
     }
     return { ok: !N.errors.length, errors: N.errors, warnings: N.warnings };
   }
@@ -1781,7 +1786,7 @@
       const p0 = ps[0];
       const wantAbove = p0.dir === 'S';
       let best = null;
-      for (const pipe of l.pipeItems) {
+      for (const [at, pipe] of l.pipeItems.entries()) {
         const pts = pipe.points;
         for (let i = 0; i < pts.length - 1; i++) {
           const d = dirOf(pts[i], pts[i + 1]);
@@ -1793,7 +1798,7 @@
             const py = wantAbove ? y - dist : y + dist;
             const cx = x - (p0.x - it.def.w / 2), cy = py - (p0.y - it.def.h / 2);
             const box = boxOf(cx - it.def.w / 2, cy - it.def.h / 2, it.def.w, it.def.h);
-            let pen = Math.abs(x - (lo + hi) / 2) * 0.2;
+            let pen = Math.abs(x - (lo + hi) / 2) * 0.2 + (l.inOrder ? at * 100 : 0); // a further piece costs less than an overlap
             for (const o of ctx.occ) if (hit(grow(box, 6), o)) pen += o.kind === 'label' ? 200 : 1500;
             for (const s of ctx.segs) if (hit(grow(box, 4), segBox(s, 2))) pen += 700;
             if (!best || pen < best.pen) best = { pen, cx, cy, tee: [x, y], port: [x, py], pipe };
@@ -2076,8 +2081,7 @@
       }
       addSignal(ctx, [[bp.x, bp.y], [edge.x, edge.y]], 'connection', { item: sensor.comp.id, port: best.port }, toConn);
     } else {
-      const expand = p => (ctx.splitPieces && ctx.splitPieces.get(p.id)) || [p];
-      const pieces = mp.line ? (mp.line.pipeItems || []) : mp.run ? [].concat(...mp.run.map(expand)) : mp.pipe ? expand(mp.pipe) : [];
+      const pieces = mp.line ? (mp.line.pipeItems || []) : mp.run ? [].concat(...mp.run.map(p => piecesNow(ctx, p))) : mp.pipe ? piecesNow(ctx, mp.pipe) : [];
       if (!pieces.length) { ctx.warnings.push(`${I.fn}: measured line not drawn.`); return; }
       const cands = lineSpots(pieces, mp.nearStart);
       const best = chooseSpot(ctx, cands, null, region, c => segPenalty(ctx, { x: c.x, y: c.y }, c.tee, null) * 0);
@@ -2284,34 +2288,34 @@
   }
   const pipeLen = p => { const A = arcs(p.points); return A[A.length - 1]; };
 
-  /** The pipe pieces of the run leaving (dir 'out') or entering ('in') a component, through in-line items. */
+  /** The pipe pieces of the run leaving (dir 'out') or entering ('in') a component, through in-line items. A line to a
+   *  relief valve is not meant; one to a vent, drain or gauge only when there is no other. */
   function runPieces(doc, start, dir) {
-    const out = [];
-    const isProc = q => PID.LineTypes.get(q.lineType).group !== 'signal';
-    let p = doc.pipes().find(q => isProc(q) && (dir === 'out' ? q.from && q.from.item === start.id : q.to && q.to.item === start.id));
-    const seen = new Set();
-    while (p && !seen.has(p.id) && out.length < 12) {
-      seen.add(p.id);
-      out.push(p);
-      const e = dir === 'out' ? p.to : p.from;
-      const c = e && doc.get(e.item);
-      const def = c && c.type === 'component' ? doc.symbolDef(c) : null;
-      if (!def || !def.inline) break;
-      p = doc.pipes().find(q => isProc(q) && (dir === 'out' ? q.from && q.from.item === c.id : q.to && q.to.item === c.id));
+    const [near, far] = dir === 'out' ? ['from', 'to'] : ['to', 'from'];
+    const lines = id => doc.pipes().filter(q => q[near] && q[near].item === id && PID.LineTypes.get(q.lineType).group !== 'signal');
+    let other = null;
+    for (let p of lines(start.id)) {
+      const run = [], ids = [];
+      while (p && !run.includes(p) && run.length < 12) {
+        run.push(p);
+        const c = p[far] && doc.get(p[far].item), def = c && c.type === 'component' ? doc.symbolDef(c) : null;
+        if (def) ids.push(def.id);
+        p = def && def.inline ? lines(c.id)[0] : null;
+      }
+      if (ids.some(id => /^relief\./.test(id))) continue;
+      if (!ids.some(id => /^pipe\.(vent|drain)$|^elem\.(gauge|sample)/.test(id))) return run;
+      other = other || run;
     }
-    return out;
+    return other || [];
   }
   const longestOf = list => list.slice().sort((a, b) => pipeLen(b) - pipeLen(a))[0] || null;
 
   /** Outlet pipe of an existing component; a level / flow valve goes on the pump discharge after a suction line. */
   function outletPipe(doc, comp, follow) {
-    let p = doc.pipes().find(q => q.from && q.from.item === comp.id && PID.LineTypes.get(q.lineType).group !== 'signal');
+    let p = runPieces(doc, comp, 'out')[0];
     if (p && follow && p.to) {
       const c = doc.get(p.to.item);
-      if (c && c.type === 'component' && isPumpDef(doc.symbolDef(c))) {
-        const d = doc.pipes().find(q => q.from && q.from.item === c.id && PID.LineTypes.get(q.lineType).group !== 'signal');
-        if (d) p = d;
-      }
+      if (c && c.type === 'component' && isPumpDef(doc.symbolDef(c))) p = runPieces(doc, c, 'out')[0] || p;
     }
     return p || null;
   }
@@ -2320,14 +2324,21 @@
     return (utility && ins.find(q => q.lineType === 'utility')) || ins[0] || null;
   }
 
+  /** Is the tag of an item on a line drawn when nobody asked for it? */
+  const showsTag = it => !!it.tag || isControlValveDef(it.def) || /Primary Elements|Relief/.test(catOf(it.def));
+  /** The pieces of a drawn pipe, as they are after items were put into it. */
+  const piecesNow = (ctx, p) => (ctx.splitPieces && ctx.splitPieces.get(p.id)) || [p];
+
   function resolveItems(list, warnings) {
     const out = [];
     for (const it of arr(list)) {
       const o = isObj(it) ? it : { kind: it };
       const sym = resolveSymbol(o.kind || o.type || o.symbol);
       const def = sym && PID.Symbols.get(sym);
-      if (!def || !def.inline) { warnings.push(`"${o.kind}" cannot be inserted into a line.`); continue; }
-      out.push({ sym, def, tag: str(o.tag).trim().toUpperCase(), props: isObj(o.props) ? o.props : {}, showTag: !!o.tag || isControlValveDef(def) });
+      if (!def || (!def.inline && def.equipment)) { warnings.push(`"${o.kind}" cannot be inserted into a line.`); continue; }
+      const item = { sym, def, tag: str(o.tag).trim().toUpperCase(), props: isObj(o.props) ? o.props : {}, branch: goesOnBranch(def) };
+      item.showTag = item.branch ? showsTag(item) : !!item.tag || isControlValveDef(def);
+      out.push(item);
     }
     return out;
   }
@@ -2341,8 +2352,9 @@
       const e = edits.find(x => x.pipe === pipe);
       if (e) e.items.push(...items); else edits.push({ pipe, items, alts: (alts || []).filter(p => p !== pipe) });
     };
-    // explicit edits: {on: 'P-101', side: 'out'|'in', inline: [...]}
+    // explicit edits: {on: 'P-101', side: 'out'|'in', inline: [...]}, or {pipes: [ids], inline: [...]}
     for (const E of arr(topology && topology.edits).filter(isObj)) {
+      if (E.pipes) { const run = E.pipes.map(id => doc.get(id)).filter(Boolean); add(run[0], resolveItems(E.inline, warnings), run); continue; }
       const c = doc.findByTag(str(E.on));
       if (!c || c.type !== 'component') { warnings.push(`${E.on || 'Item'} is not on the drawing.`); continue; }
       const run = runPieces(doc, c, E.side === 'in' ? 'in' : 'out').sort((a, b) => pipeLen(b) - pipeLen(a));
@@ -2356,7 +2368,7 @@
       const path = pipePath(doc, l.src.node.item.id, l.dst.node.item.id) || pipePath(doc, l.dst.node.item.id, l.src.node.item.id);
       if (!path) continue;
       N.lines.splice(N.lines.indexOf(l), 1);
-      const items = l.inline.filter(i => !i.branch);
+      const items = l.inline;
       for (const it of items) if (it.showTag === undefined) it.showTag = !!it.tag || isControlValveDef(it.def);
       if (!items.length) { warnings.push(`${l.src.node.ref} and ${l.dst.node.ref} are already connected.`); continue; }
       const sorted = path.slice().sort((a, b) => pipeLen(b) - pipeLen(a));
@@ -2388,8 +2400,18 @@
     return edits;
   }
 
-  /** Put in-line items on an existing pipe: the pipe keeps its id for the first piece, the rest are new pipes. */
+  /** Put items on an existing pipe: the in-line ones into it, then each of the others on a short branch off it. */
   function applyEdit(ctx, plan, e) {
+    const branch = e.items.filter(i => i.branch), inline = e.items.filter(i => !i.branch);
+    if (inline.length) applyInline(ctx, plan, Object.assign({}, e, { items: inline }));
+    if (!branch.length) return;
+    const end = c => { const it = c && plan.doc.get(c.item); return { node: { ref: (it && it.tag) || 'line' } }; };
+    const pipeItems = [e.pipe].concat(e.alts || []).map(p => piecesNow(ctx, p)).flat();
+    placeBranchItems(ctx, { inline: branch, pipeItems, inOrder: true, lineType: e.pipe.lineType, src: end(e.pipe.from), dst: end(e.pipe.to) });
+  }
+
+  /** In-line items cut the pipe: it keeps its id for the first piece, the rest are new pipes. */
+  function applyInline(ctx, plan, e) {
     // the preferred piece first, then the other pieces of the same run, until the items fit; a locked line is not cut
     const all = [e.pipe].concat(e.alts || []), free = all.filter(q => !PID.isLocked(q, plan.doc));
     for (const cand of free) {
@@ -2470,8 +2492,7 @@
     // inline item tags and visibility
     for (const l of N.lines) {
       for (const it of l.inline) {
-        const ctl = isControlValveDef(it.def) || /Primary Elements|Relief/.test(catOf(it.def));
-        if (it.showTag === undefined) it.showTag = !!it.tag || ctl;
+        if (it.showTag === undefined) it.showTag = showsTag(it);
       }
     }
     linkControlValves(N, warnings);

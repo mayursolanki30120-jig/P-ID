@@ -987,6 +987,28 @@
     }
     const isEquipTag = tag => { const e = byTag.get(K(tag)); return !!e && isEquipId(e.c.symbol); };
     const clean = s => String(s || '').trim().replace(/^(?:the|a|an)\s+/i, '').replace(/[.,;:!]+$/, '').trim();
+    /** 'A and B' -> {from, to} | null */
+    function twoTags(words) {
+      const b = /^(.+?)\s+and\s+(.+)$/i.exec(words), from = b && ref(clean(b[1])), to = b && ref(clean(b[2]));
+      return from && to ? { from, to } : null;
+    }
+    /** What find() gives for each place in 'A, B and C' | null when one of them is unknown: never a part of what is asked. */
+    function places(words, find) {
+      const r = [];
+      for (const w of words.split(/\s*(?:,|\band\b|\bboth\b)\s*/i).filter(Boolean)) {
+        const p = find(w);
+        if (p) r.push(p);
+        else if (!r.length || tokens(w).length) return null; // 'and vent it' names no place
+      }
+      return r.length ? r : null;
+    }
+    /** What an item is put on: TAG, 'TAG side', a line number | null. */
+    function onWhat(words) {
+      const side = /\b(suction|discharge|inlet|outlet|top|bottom|overhead)\b(?:\s+(?:side|nozzle|line|of)\b)*/i.exec(words);
+      const tag = /^(?:the\s+)?line\b/i.test(words) ? null : ref(clean(side ? words.replace(side[0], '') : words));
+      if (!tag) return lineOf(words);
+      return !isEquipTag(tag) ? null : side ? `${tag} ${side[1].toLowerCase()}` : tag;
+    }
 
     const H = [];
     // delete / remove
@@ -1113,25 +1135,26 @@
       }
       return [o];
     });
-    // relief valve on equipment
+    // relief valve, vent, drain or sample point on a vessel or on a line
     H.push(text => {
-      const m = /^(?:please\s+)?(?:add|install|put|place|provide|fit|mount|include)\s+(?:a\s+|an\s+)?(?:new\s+)?(psv|prv|relief valve|pressure relief valve|pressure safety valve|safety valve|safety relief valve|relief device)\s+(?:on|to|for|at|onto|of)\s+(?:the\s+)?(.+)$/i.exec(text);
-      if (!m) return null;
-      let rest = m[2];
-      const o = { op: 'relief', on: null };
+      const m = /^(?:please\s+)?(?:add|insert|install|put|place|provide|fit|mount|include)\s+(?:a\s+|an\s+|one\s+)?(?:new\s+)?(.+?)\s+(on|to|for|at|onto|of|in|into|between)\s+(?:the\s+)?(.+)$/i.exec(text);
+      const word = m ? norm(m[1]) : '', kind = /^(vent|drain)$/.test(word) ? 'pipe.' + word : word === 'relief device' ? 'relief.psv' : kindOf(word);
+      if (!kind || !/^relief\.|^pipe\.(vent|drain)$|^elem\.sample$/.test(kind)) return null;
+      const name = kind === 'relief.psv' ? 'relief valve' : defOf(kind).name.toLowerCase(), o = {};
+      const at = (words, more) => {
+        const two = /between/i.test(m[2]) && twoTags(words), all = /between/i.test(m[2]) ? two && [two] : places(words, onWhat);
+        return all && all.map(on => (say(`${name} ${two ? `between ${two.from} and ${two.to}` : 'on ' + on}${more || ''}`), Object.assign({ op: 'relief', on }, o)));
+      };
+      let rest = m[3];
+      if (kind !== 'relief.psv') o.kind = kind;
+      if (!/^relief\./.test(kind)) { o.op = 'insertInline'; return at(rest); }
       const sp = /\s*,?\s*(?:set|setting|set pressure)\s+(?:at|to|of|@|=)?\s*([\d.]+\s*[a-z%]*(?:\s*\(?g\)?)?)\s*$/i.exec(rest);
       if (sp) { o.set = up(sp[1]).replace(/\s+/g, ' ').trim(); rest = rest.slice(0, sp.index); }
       const dm = /\s*,?\s*(?:(?:venting|discharging|relieving|routed|going|exhausting|blowing off)\s+)?(?:to|into)\s+(?:the\s+)?(.+)$/i.exec(rest);
       if (dm && !compTag(dm[1])) { o.to = up(clean(dm[1])).replace(/\s+HEADER$/, ' HEADER'); rest = rest.slice(0, dm.index); }
       const sp2 = /\s*,?\s*(?:set|setting|set pressure)\s+(?:at|to|of|@|=)?\s*([\d.]+\s*[a-z%]*(?:\s*\(?g\)?)?)\s*$/i.exec(rest);
       if (sp2 && !o.set) { o.set = up(sp2[1]).trim(); rest = rest.slice(0, sp2.index); }
-      const t = ref(clean(rest));
-      if (!t || !isEquipTag(t)) return null;
-      if (/\b(suction|discharge|inlet|outlet|line)\b/i.test(rest)) return null;
-      o.on = t;
-      if (/^prv$/i.test(m[1])) o.kind = 'prv';
-      say(`relief valve on ${t}${o.set ? ' set at ' + o.set : ''}${o.to ? ' discharging to ' + o.to.toLowerCase() : ''}`);
-      return [o];
+      return at(rest, (o.set ? ' set at ' + o.set : '') + (o.to ? ' discharging to ' + o.to.toLowerCase() : ''));
     });
     // set properties
     H.push(text => {
@@ -1183,19 +1206,14 @@
       const { hits } = scanKinds(m[1], isInlineId);
       if (hits.length !== 1 || scanKinds(m[1], isEquipId).hits.length) return null;
       const kind = hits[0].id;
-      if (/^relief\.|^elem\.gauge|^pipe\.(vent|drain)$|^elem\.sample$/.test(kind)) return null;
       if (m[2].toLowerCase() === 'between') {
-        const b = /^(.+?)\s+and\s+(.+)$/i.exec(m[3]);
-        const A = b && ref(clean(b[1])), B = b && ref(clean(b[2]));
-        if (!A || !B) return null;
-        say(`${defOf(kind).name.toLowerCase()} in the line between ${A} and ${B}`);
-        return [{ op: 'insertInline', on: { from: A, to: B }, kind }];
+        const on = twoTags(m[3]);
+        if (!on) return null;
+        say(`${defOf(kind).name.toLowerCase()} in the line between ${on.from} and ${on.to}`);
+        return [{ op: 'insertInline', on, kind }];
       }
-      if (!/^line\b/i.test(m[3]) && compTag(m[3])) return null;
-      const no = lineOf(m[3]);
-      if (!no) return null;
-      say(`${defOf(kind).name.toLowerCase()} on line ${no}`);
-      return [{ op: 'insertInline', on: no, kind }];
+      const lines = places(m[3], w => (!/^line\b/i.test(w) && compTag(w) ? null : lineOf(w)));
+      return lines && lines.map(no => (say(`${defOf(kind).name.toLowerCase()} on line ${no}`), { op: 'insertInline', on: no, kind }));
     });
 
     function clause(text) {
@@ -1206,9 +1224,18 @@
       }
       return false;
     }
+    /** 'add a drain on line 1 and a vent on line 2': the verb belongs to both. All of them, or none. */
+    function clauses(text) {
+      const verb = /^(?:please\s+)?(?:add|insert|install|put|place|provide|fit|mount|include)\s+/i.exec(text), n = out.ops.length, u = out.understood.length;
+      const list = verb ? text.slice(verb[0].length).split(/\s*(?:,\s*and\b|,|\band\b)\s*(?=(?:an?|one)\s.+?\s(?:on|at|to|in|into|between)\s)/i) : [];
+      if (list.length > 1 && list.every(x => clause(verb[0] + x))) return true;
+      out.ops.length = n;
+      out.understood.length = u;
+      return clause(text);
+    }
     /** Tag-like words in a text that name nothing on the drawing ('delete E-999'). */
     const unknownTags = text => tokens(text).filter(t => !byTag.has(t.key) && !lineOf(t.raw)).map(t => up(t.raw));
-    return { out, clause, unknownTags };
+    return { out, clauses, unknownTags };
   }
 
   /**
@@ -1229,7 +1256,7 @@
       for (const part0 of s.split(SPLIT)) {
         const part = part0.trim().replace(/^(?:and|also|then|plus)\s+/i, '');
         if (!part) continue;
-        if (!(EDIT_START.test(part) || /\b(?:should|must) be\b/i.test(part)) || !P.clause(part)) {
+        if (!(EDIT_START.test(part) || /\b(?:should|must) be\b/i.test(part)) || !P.clauses(part)) {
           // 'delete E-999': an edit verb about a tag that is not on the drawing
           if (/^(?:please\s+)?(?:delete|remove|erase|rename|retag|move|relocate|bypass)\b/i.test(part)) {
             const miss = P.unknownTags(part);
