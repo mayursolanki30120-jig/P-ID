@@ -196,7 +196,7 @@
     ['relief valve|safety valve|psv|safety relief valve|pressure safety valve', 'relief.psv'],
     ['pressure relief valve|prv', 'relief.prv'],
     ['vacuum relief valve|vacuum breaker', 'relief.vacuum'],
-    ['breather valve|pvrv|pressure vacuum valve|conservation vent', 'relief.pvrv'],
+    ['breather valve|pvrv|pressure vacuum valve|pressure vacuum relief valve|conservation vent', 'relief.pvrv'],
     ['rupture disc|rupture disk|bursting disc|burst disc', 'relief.rupture'],
     ['pressure regulator|pressure reducing valve|pressure reducing regulator|reducing valve', 'reg.pressure'],
     ['back pressure regulator|back pressure valve', 'reg.backpressure'],
@@ -401,6 +401,12 @@
       in: ps.filter(p => RE_IN.test(p.id)).map(p => p.id),
       out: ps.filter(p => RE_OUT.test(p.id)).map(p => p.id),
     };
+  }
+
+  /** Order of an item's nozzles for 'outlet' (dir 'out') or 'inlet' ('in'): the process ones as in PORTS, jacket or shell side last. */
+  function nozzleRank(def, id, dir) {
+    const spec = portSpec(def), i = (spec[dir] || []).indexOf(id);
+    return i >= 0 ? i / 10 : (spec['u' + dir] || []).includes(id) ? 3 : 1;
   }
 
   const PORT_ALIASES = {
@@ -708,7 +714,7 @@
         if (n.lazy) { n.lazy = false; nodes.push(n); }
         const outward = /discharge|outlet|out|product|overhead|bottom/i.test(m[2]);
         const l = lines.find(x => (outward ? x.src.node : x.dst.node) === n);
-        return l ? { line: l } : { node: n };
+        return l ? { line: l } : { node: n, side: outward ? 'out' : 'in', low: /bottom/i.test(m[2]) };
       }
       const n = byKey.get(keyOf(s));
       if (n) { if (n.lazy) { n.lazy = false; nodes.push(n); } return { node: n }; }
@@ -748,9 +754,9 @@
     const N = normalize(topology, opts || {});
     if (!N.errors.length && !N.nodes.some(n => n.kind === 'equip') && !N.lines.length && !N.instruments.length) {
       // items for lines that are drawn already are enough, when there is such a line
-      const on = N.doc ? arr(topology && topology.edits).filter(isObj).map(E => str(E.on)) : [];
-      if (!on.length) N.errors.push('Nothing to draw: the topology has no equipment, lines or instruments.');
-      else if (!on.some(t => N.doc.findByTag(t))) N.errors.push(`${on.join(', ')}: not on the drawing.`);
+      const edits = N.doc ? arr(topology && topology.edits).filter(isObj) : [], on = edits.map(E => str(E.on)).filter(Boolean);
+      const known = edits.some(E => (E.pipes ? arr(E.pipes).some(id => N.doc.get(id)) : N.doc.findByTag(str(E.on))));
+      if (!known) N.errors.push(on.length ? `${on.join(', ')}: not on the drawing.` : 'Nothing to draw: the topology has no equipment, lines or instruments.');
     }
     return { ok: !N.errors.length, errors: N.errors, warnings: N.warnings };
   }
@@ -1786,25 +1792,35 @@
       const p0 = ps[0];
       const wantAbove = p0.dir === 'S';
       let best = null;
-      for (const [at, pipe] of l.pipeItems.entries()) {
-        const pts = pipe.points;
-        for (let i = 0; i < pts.length - 1; i++) {
-          const d = dirOf(pts[i], pts[i + 1]);
-          if (!d || d === 'D' || !isH(d)) continue;
-          const lo = Math.min(pts[i][0], pts[i + 1][0]) + 24, hi = Math.max(pts[i][0], pts[i + 1][0]) - 24;
-          for (let x = snap(lo); x <= hi; x += 20) {
-            const y = pts[i][1];
-            const dist = 50;
-            const py = wantAbove ? y - dist : y + dist;
-            const cx = x - (p0.x - it.def.w / 2), cy = py - (p0.y - it.def.h / 2);
-            const box = boxOf(cx - it.def.w / 2, cy - it.def.h / 2, it.def.w, it.def.h);
-            let pen = Math.abs(x - (lo + hi) / 2) * 0.2 + (l.inOrder ? at * 100 : 0); // a further piece costs less than an overlap
-            for (const o of ctx.occ) if (hit(grow(box, 6), o)) pen += o.kind === 'label' ? 200 : 1500;
-            for (const s of ctx.segs) if (hit(grow(box, 4), segBox(s, 2))) pen += 700;
-            if (!best || pen < best.pen) best = { pen, cx, cy, tee: [x, y], port: [x, py], pipe };
+      const search = (dist, edge, step) => {
+        for (const [at, pipe] of l.pipeItems.entries()) {
+          const pts = pipe.points;
+          for (let i = 0; i < pts.length - 1; i++) {
+            const d = dirOf(pts[i], pts[i + 1]);
+            if (!d || d === 'D' || !isH(d)) continue;
+            const lo = Math.min(pts[i][0], pts[i + 1][0]) + edge, hi = Math.max(pts[i][0], pts[i + 1][0]) - edge;
+            for (let x = snap(lo); x <= hi; x += step) {
+              const y = pts[i][1];
+              const py = wantAbove ? y - dist : y + dist;
+              const cx = x - (p0.x - it.def.w / 2), cy = py - (p0.y - it.def.h / 2);
+              const box = boxOf(cx - it.def.w / 2, cy - it.def.h / 2, it.def.w, it.def.h);
+              let over = 0;
+              for (const o of ctx.occ) if (hit(grow(box, 6), o)) over += o.kind === 'label' ? 200 : 1500;
+              for (const s of ctx.segs) if (hit(grow(box, 4), segBox(s, 2))) over += 700;
+              // the branch: not through a symbol or a text, not along another line, better not across one
+              const br = grow(boxOf(x, Math.min(y, py), 0, dist), 3);
+              for (const o of ctx.occ) if (hit(br, o)) over += o.kind === 'label' ? 200 : 1500;
+              for (const s of ctx.segs) if (!(s.h && s.a[1] === y) && hit(br, segBox(s, 1))) over += s.h ? 300 : 1500;
+              const pen = over + Math.abs(x - (lo + hi) / 2) * 0.2 + (dist - 50) + (l.inOrder ? at * 100 : 0); // a further piece costs less than an overlap
+              if (!best || pen < best.pen) best = { pen, over, cx, cy, tee: [x, y], port: [x, py], pipe };
+            }
           }
         }
-      }
+      };
+      search(50, 24, 20);
+      // on a drawn line with things around it: nearer to its ends, on a longer branch
+      if (l.inOrder && (!best || best.over)) for (const dist of [50, 80, 110, 140]) search(dist, 14, 10);
+      if (best && best.over >= 700 && l.inOrder) ctx.warnings.push(`${it.tag || 'The ' + it.def.name.toLowerCase()} is close to other items; check the layout.`);
       if (!best) { ctx.warnings.push(`No room for ${it.def.name} on line ${l.src.node.ref} → ${l.dst.node.ref}.`); continue; }
       const comp = PID.Model.component(it.sym, snap(best.cx), snap(best.cy), { id: PID.uid('c'), tag: it.tag, showTag: it.showTag !== false, labelPos: 'right', props: it.props || {} });
       ctx.items.push(comp);
@@ -1859,6 +1875,10 @@
 
   /** Measurement point of an instrument: {node} | {line} | {pipe}. */
   function measurePoint(plan, I) {
+    if (I.on.side && !/^L/.test(I.fn) && I.on.node.kind === 'exist' && plan.doc) { // 'P-201 suction' of a drawn pump; a level is in the vessel
+      const run = runPieces(plan.doc, I.on.node.item, I.on.side, true, I.on.low);
+      if (run.length) return { pipe: run[0], run, nearStart: I.on.side === 'out' };
+    }
     // quality hook (js/quality.js): flow loops of parallel pumps measure on the common header
     if (PID.AutoDrawPlus && PID.AutoDrawPlus.measureOn) { try { const r = PID.AutoDrawPlus.measureOn(plan, I); if (r) return r; } catch (e) { console.error('[PID.AutoDraw] measureOn', e); } }
     const v = I.fn.charAt(0);
@@ -2288,31 +2308,45 @@
   }
   const pipeLen = p => { const A = arcs(p.points); return A[A.length - 1]; };
 
-  /** The pipe pieces of the run leaving (dir 'out') or entering ('in') a component, through in-line items. A line to a
-   *  relief valve is not meant; one to a vent, drain or gauge only when there is no other. */
-  function runPieces(doc, start, dir) {
-    const [near, far] = dir === 'out' ? ['from', 'to'] : ['to', 'from'];
-    const lines = id => doc.pipes().filter(q => q[near] && q[near].item === id && PID.LineTypes.get(q.lineType).group !== 'signal');
+  const ON_BRANCH = /^relief\.|^pipe\.(vent|drain)$|^elem\.(gauge|sample)/;
+  const NEAR = { out: ['from', 'to'], in: ['to', 'from'] };
+  /** The pipes at an item where flow leaves (dir 'out') or enters ('in'). */
+  const pipesAt = (doc, id, dir) => doc.pipes().filter(q => q[NEAR[dir][0]] && q[NEAR[dir][0]].item === id && PID.LineTypes.get(q.lineType).group !== 'signal');
+  /** From a pipe on, through in-line items: {run: [pipe], defs: [what it passes and where it ends], port: where it ends}. */
+  function runFrom(doc, p, dir) {
+    const run = [], defs = [];
+    let port = '';
+    while (p && !run.includes(p) && run.length < 12) {
+      run.push(p);
+      const far = p[NEAR[dir][1]], c = far && doc.get(far.item), def = c && c.type === 'component' ? doc.symbolDef(c) : null;
+      if (def) defs.push(def);
+      port = far ? far.port : '';
+      p = def && def.inline ? pipesAt(doc, c.id, dir)[0] : null;
+    }
+    return { run, defs, port };
+  }
+  /** The pipe pieces of the run leaving or entering a component, through in-line items: a process line before a utility
+   *  line, with `low` one at the bottom first. A line to a relief device is not meant (one with a rupture disc in it that
+   *  goes on to equipment is); one to a vent, drain or gauge, or from a relief valve, only with `any` and without another. */
+  function runPieces(doc, start, dir, any, low) {
+    const def = doc.symbolDef(start), ports = PID.Symbols.portsWorld(start, def), at = p => (ports.find(q => q.id === p[NEAR[dir][0]].port) || {}).dir;
+    const rank = p => (p.lineType === 'utility' ? 2 : 0) + (low && at(p) !== 'S' ? 1 : 0) + nozzleRank(def, p[NEAR[dir][0]].port, dir);
     let other = null;
-    for (let p of lines(start.id)) {
-      const run = [], ids = [];
-      while (p && !run.includes(p) && run.length < 12) {
-        run.push(p);
-        const c = p[far] && doc.get(p[far].item), def = c && c.type === 'component' ? doc.symbolDef(c) : null;
-        if (def) ids.push(def.id);
-        p = def && def.inline ? lines(c.id)[0] : null;
-      }
-      if (ids.some(id => /^relief\./.test(id))) continue;
-      if (!ids.some(id => /^pipe\.(vent|drain)$|^elem\.(gauge|sample)/.test(id))) return run;
+    for (const p of pipesAt(doc, start.id, dir).sort((a, b) => rank(a) - rank(b))) {
+      const { run, defs, port } = runFrom(doc, p, dir), relief = defs.filter(d => /^relief\./.test(d.id)), end = defs[defs.length - 1];
+      const disc = relief.length && relief.every(d => d.id === 'relief.rupture') && end.equipment && (dir === 'in' || at(p) !== 'N' || isPumpDef(def));
+      if (disc || !defs.some(d => ON_BRANCH.test(d.id))) return run;
+      if (relief.length && !(dir === 'in' && !end.inline && port === 'out')) continue;
       other = other || run;
     }
-    return other || [];
+    return any && other ? other : [];
   }
   const longestOf = list => list.slice().sort((a, b) => pipeLen(b) - pipeLen(a))[0] || null;
 
   /** Outlet pipe of an existing component; a level / flow valve goes on the pump discharge after a suction line. */
-  function outletPipe(doc, comp, follow) {
-    let p = runPieces(doc, comp, 'out')[0];
+  function outletPipe(doc, comp, v) {
+    const follow = v === 'L' || v === 'F';
+    let p = runPieces(doc, comp, 'out', false, v === 'L')[0];
     if (p && follow && p.to) {
       const c = doc.get(p.to.item);
       if (c && c.type === 'component' && isPumpDef(doc.symbolDef(c))) p = runPieces(doc, c, 'out')[0] || p;
@@ -2329,13 +2363,15 @@
   /** The pieces of a drawn pipe, as they are after items were put into it. */
   const piecesNow = (ctx, p) => (ctx.splitPieces && ctx.splitPieces.get(p.id)) || [p];
 
-  function resolveItems(list, warnings) {
+  /** The items of an edit. With `side` (a side of an item, not given pieces of a line) no relief valve: which piece is
+   *  safe for it is for PID.AIEdit to say. */
+  function resolveItems(list, warnings, side) {
     const out = [];
     for (const it of arr(list)) {
       const o = isObj(it) ? it : { kind: it };
       const sym = resolveSymbol(o.kind || o.type || o.symbol);
       const def = sym && PID.Symbols.get(sym);
-      if (!def || (!def.inline && def.equipment)) { warnings.push(`"${o.kind}" cannot be inserted into a line.`); continue; }
+      if (!def || (!def.inline && !ON_BRANCH.test(def.id)) || (side && !def.inline && /^relief\./.test(def.id))) { warnings.push(`"${o.kind}" cannot be inserted into a line.`); continue; }
       const item = { sym, def, tag: str(o.tag).trim().toUpperCase(), props: isObj(o.props) ? o.props : {}, branch: goesOnBranch(def) };
       item.showTag = item.branch ? showsTag(item) : !!item.tag || isControlValveDef(def);
       out.push(item);
@@ -2357,10 +2393,10 @@
       if (E.pipes) { const run = E.pipes.map(id => doc.get(id)).filter(Boolean); add(run[0], resolveItems(E.inline, warnings), run); continue; }
       const c = doc.findByTag(str(E.on));
       if (!c || c.type !== 'component') { warnings.push(`${E.on || 'Item'} is not on the drawing.`); continue; }
-      const run = runPieces(doc, c, E.side === 'in' ? 'in' : 'out').sort((a, b) => pipeLen(b) - pipeLen(a));
+      const run = runPieces(doc, c, E.side === 'in' ? 'in' : 'out', true).sort((a, b) => pipeLen(b) - pipeLen(a));
       const p = run[0];
       if (!p) { warnings.push(`${c.tag} has no ${E.side === 'in' ? 'inlet' : 'outlet'} line to put the items on.`); continue; }
-      add(p, resolveItems(E.inline, warnings), run);
+      add(p, resolveItems(E.inline, warnings, true), run);
     }
     // a new line between two drawn items that are already connected: the items go onto the existing line
     for (const l of N.lines.slice()) {
@@ -2382,12 +2418,9 @@
       if (I.on.pipe) p = I.on.pipe;
       else if (I.on.node && I.on.node.kind === 'exist') {
         const c = I.on.node.item;
-        p = v === 'T' ? inletPipe(doc, c, true) : outletPipe(doc, c, v === 'L' || v === 'F') || inletPipe(doc, c, false);
-        if (p) {
-          const owner = doc.get(v === 'T' ? p.to.item : p.from.item);
-          const run = owner ? runPieces(doc, owner, v === 'T' ? 'in' : 'out') : [];
-          if (run.length) p = longestOf(run);
-        }
+        const out = v === 'T' || (I.on.side === 'in' && !isPumpDef(I.on.node.def)) ? null : outletPipe(doc, c, v);
+        p = out || inletPipe(doc, c, v === 'T');
+        if (p) p = longestOf(runFrom(doc, p, out ? 'out' : 'in').run);
       }
       if (!p) { warnings.push(`${I.fn}-${I.loopNo}: no line found for its control valve.`); continue; }
       const def = PID.Symbols.get('valve.control');
@@ -2966,6 +2999,6 @@
   PID.AutoDraw = {
     resolveSymbol, validate, layout, apply,
     normalize, instrumentSymbol, regionsOf, kindExact,
-    _norm: norm, _portSpec: portSpec,
+    _norm: norm, _portSpec: portSpec, _nozzleRank: nozzleRank,
   };
 })(window.PID);

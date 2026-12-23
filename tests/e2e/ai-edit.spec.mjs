@@ -15,8 +15,9 @@ test('a drain, vent, gauge or relief valve goes on a short branch off a drawn li
       const attached = branches.every(b => {
         const host = d.get(b.from.item), c = d.get(b.to.item), port = PID.Symbols.portsWorld(c, d.symbolDef(c)).find(x => x.id === b.to.port);
         const onHost = host.points.some((q, i) => i && PID.Geom.distToSegment(b.points[0], host.points[i - 1], q).d < 0.5);
-        return onHost && host.lineNo === '25-GL-102-S1' && near(b.points[b.points.length - 1], [port.x, port.y]);
+        return onHost && near(b.points[b.points.length - 1], [port.x, port.y]);
       });
+      if (name === 'utility outlet last') out.host = d.get(branches[0].from.item).lineNo;
       out[name] = { new: added.filter(i => i.type === 'component').map(i => i.symbol).sort().join(), branches: branches.length, attached, steps: PID.History.entries().length - n, said: (res.errors[0] || res.changes[0].text).replace(/^.*?: (?=[A-Z])/, '') };
       d.load(start, 'open');
     };
@@ -26,19 +27,22 @@ test('a drain, vent, gauge or relief valve goes on a short branch off a drawn li
     run('relief', { op: 'relief', on: '25-GL-102-S1', tag: 'PSV-900' });
     run('with a valve', { op: 'connect', from: 'P-100', to: 'R-100', inline: ['drain', 'gateValve'] }); // the valve cuts the line
     run('edits only', { op: 'add', topology: { edits: [{ on: 'P-100', side: 'out', inline: [{ kind: 'drain' }] }] } });
-    run('no room', { op: 'insertInline', on: 'P-101 discharge', kind: 'drain' });
+    run('short piece', { op: 'insertInline', on: 'P-101 discharge', kind: 'drain' });
+    run('utility outlet last', { op: 'insertInline', on: 'R-100 outlet', kind: 'drain' });
     run('no line', { op: 'insertInline', on: 'M-100 outlet', kind: 'drain' });
     return out;
   });
   const one = (symbol, said) => ({ new: symbol, branches: 1, attached: true, steps: 1, said }), none = said => ({ new: '', branches: 0, attached: true, steps: 0, said });
   expect(r).toEqual({
+    host: '50-DR-109-S1', // the product line, not the condensate of the jacket
     side: one('pipe.drain', 'Drain Funnel on the discharge of P-100'),
     number: one('pipe.vent', 'Vent on line 25-GL-102-S1'),
     ends: one('elem.gauge.pressure', expect.stringMatching(/^Pressure Gauge PI-\d+ between P-100 and R-100$/)),
     relief: one('relief.psv', 'Pressure Safety Valve PSV-900 on line 25-GL-102-S1'),
     'with a valve': one('pipe.drain,valve.gate', 'On the line P-100 → R-100: drain, gateValve'),
     'edits only': one('pipe.drain', 'Add 1 drain funnel'),
-    'no room': none('No horizontal piece of the line is long enough for a drain funnel on the discharge of P-101.'),
+    'short piece': one('pipe.drain', 'Drain Funnel on the discharge of P-101'),
+    'utility outlet last': one('pipe.drain', 'Drain Funnel on the outlet of R-100'),
     'no line': none(expect.stringContaining('M-100')),
   });
 });
@@ -96,10 +100,12 @@ test('the built-in assistant does everything a sentence asks for, or says that i
   await openApp(page);
   const said = await page.evaluate(() => {
     const d = PID.app.doc, start = d.toJSON(), out = {};
-    for (const text of ['add a drain on line 25-GL-102-S1 and a vent on R-100', 'add a pressure gauge on line 25-GL-102-S1', 'add a sample point between P-100 and R-100', 'add a gate valve on lines 25-GL-102-S1, 25-GL-102-S1',
+    for (const text of ['add a drain on line 25-GL-102-S1 and a vent on R-100', 'add a pressure gauge on line 25-GL-102-S1', 'add a sample point between P-100 and R-100', 'add a gate valve on lines 25-GL-102-S1, 25-GL-102-S1', 'add a PSV on R-100 at 3 barg', 'add a gate valve on the inlet and outlet of R-100',
+      'add a pressure gauge on the P-100 suction and discharge', 'add a 2 inch drain on line 25-GL-102-S1', 'connect P-100 to R-100 with a drain and a vent',
       'add a PSV on the P-100 discharge to flare, set at 10 barg', 'add a PRV on R-100', 'add a vent on the suction of P-100', 'add a vent on R-100 and R-999']) {
       const p = PID.AIRules.parse(text), r = p.ops && PID.AIEdit.apply(p.ops);
-      out[text] = r ? [...r.errors, ...r.changes.map(c => c.text)] : { notUnderstood: p.unrecognised };
+      out[text] = !p.ops ? { notUnderstood: p.unrecognised } : !p.ops.length ? { missing: p.missing } : [...r.errors, ...r.changes.map(c => c.text), ...(p.unrecognised || []).map(u => 'not understood: ' + u)];
+      if (/gauge on the P-100/.test(text)) out[text].push(...d.pipes().filter(q => q.from && /^PI-/.test((d.get(q.from.item) || {}).tag)).map(q => d.get(q.to.item).lineNo));
       d.load(start, 'open');
     }
     return out;
@@ -109,11 +115,16 @@ test('the built-in assistant does everything a sentence asks for, or says that i
     'add a drain on line 25-GL-102-S1 and a vent on R-100': ['Drain Funnel on line 25-GL-102-S1', 'Vent on R-100'],
     'add a pressure gauge on line 25-GL-102-S1': [like(/^Pressure Gauge PI-\d+ on line 25-GL-102-S1$/)],
     'add a sample point between P-100 and R-100': [like(/^Sample Point SC-\d+ between P-100 and R-100$/)],
-    'add a gate valve on lines 25-GL-102-S1, 25-GL-102-S1': [like(/^Gate Valve HV-\d+ on line GL-102/), like(/^Gate Valve HV-\d+ on line GL-102/)],
+    'add a gate valve on lines 25-GL-102-S1, 25-GL-102-S1': [like(/^Gate Valve HV-\d+ on line 25-GL-102-S1$/), like(/^Gate Valve HV-\d+ on line 25-GL-102-S1$/)],
+    'add a PSV on R-100 at 3 barg': [like(/^Pressure Safety Valve PSV-\d+ on R-100 set at 3 BARG$/)],
+    'add a gate valve on the inlet and outlet of R-100': [like(/^Add 2 in-line items: HV-\d+, HV-\d+$/)],
+    'add a pressure gauge on the P-100 suction and discharge': [like(/^Add 2 instruments: PI-\d+, PI-\d+$/), '25-GL-101-S1', '25-GL-102-S1'],
+    'add a 2 inch drain on line 25-GL-102-S1': ['Drain Funnel on line 25-GL-102-S1', 'not understood: 2 inch'],
+    'connect P-100 to R-100 with a drain and a vent': { notUnderstood: ['connect P-100 to R-100 with a drain and a vent'] },
     'add a PSV on the P-100 discharge to flare, set at 10 barg': [like(/^Pressure Safety Valve PSV-\d+ on the discharge of P-100 set at 10 BARG discharging to flare$/)],
     'add a PRV on R-100': [like(/^Pressure Relief Valve PRV-\d+ on R-100$/)],
     'add a vent on the suction of P-100': ['Vent on the suction of P-100'],
-    'add a vent on R-100 and R-999': { notUnderstood: ['add a vent on R-100 and R-999'] },
+    'add a vent on R-100 and R-999': { missing: ['R-999'] },
   });
 });
 
@@ -126,7 +137,7 @@ test('a locked piece of the line is named as the reason why a valve does not fit
     return [valve('25-GL-102-S1'), valve({ from: 'P-100', to: 'R-100' })];
   });
   expect(r).toEqual([
-    'controlValve on 25-GL-102-S1: Line 25-GL-102-S1 is locked. Unlock it or its layer first.',
-    'controlValve on P-100 → R-100: No free straight run for a control valve between P-100 and R-100 (locked pieces are not cut).',
+    'Control Valve on 25-GL-102-S1: Line 25-GL-102-S1 is locked. Unlock it or its layer first.',
+    'Control Valve on P-100 → R-100: No free straight run for a control valve between P-100 and R-100 (locked pieces are not cut).',
   ]);
 });
