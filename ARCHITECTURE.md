@@ -1172,6 +1172,16 @@ Tests: `titleblock-lib` (unit), `titleblock.spec` (browser).
   `line.heat` and the line list (`docs-gen.js`, `linePieces`).
 Tests: `linedata-lib` (unit), `linedata.spec` (browser).
 
+### 17.9 Edit table (`js/grid-lib.js`, `js/grid.js`)
+- `GridLib.table(ctx, view)` turns all sheets into columns and rows (views: lines, pieces, equipment, valves, instruments,
+  other). Columns of symbols come from their `fields`; those of lines from `LineDataLib.FIELDS`. Cells are display texts.
+- `GridLib.plan(ctx, table, edits)` checks texts and returns patches without touching the drawing; `Grid.apply(doc, patches,
+  label)` writes them. Items on closed sheets go through a temporary silent `PID.Doc`, so that the model's rules apply there too.
+- An edit whose text equals the shown text is no change; this makes copy, edit in Excel and paste back safe.
+- `grid.js` keeps only the rows in view in the page (fixed height `ROW_H`). Keys are handled on the grid element, which holds
+  the focus; a cell's input exists only while typing.
+Tests: `grid-lib` (unit), `grid.spec` (browser).
+
 ## 18. Piping classes (`js/specs-lib.js`, `js/specs.js`)
 
 - `PID.SpecLib` is pure logic with no DOM: `STARTERS`, `normalizeClass`, `normalizeSettings`, `allowable(cls, T)`

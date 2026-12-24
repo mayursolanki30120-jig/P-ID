@@ -224,6 +224,7 @@
     ['Layers', 'Layers', 'Loading the layers…'],  // js/layers*.js: Layers panel, layer states
     ['Title blocks', 'TitleBlocks', 'Loading the title blocks…'],  // js/titleblock*.js: title block and border templates
     ['Piping classes', 'Specs', 'Loading the piping classes…'],  // js/specs*.js: piping classes, rating and spec-break checks
+    ['Edit table', 'Grid', 'Loading the edit table…'],  // js/grid*.js: all items as an editable table
     ['Line data', 'LineData', 'Loading the line data…'],  // js/linedata*.js: operating, test, tracing data; after the piping classes
     ['Documents', 'Docs', 'Preparing the engineering documents…'],  // js/docs*.js: datasheets, lists, loop sheets, HAZOP
     ['Data exchange', 'Exchange', 'Preparing import and export…'],  // js/exchange*.js: DEXPI, DXF, glTF/OBJ, underlay, backup
@@ -546,6 +547,7 @@
         cmd('edit.unlock', 'Unlock', 'unlock'),
         cmd('edit.renumber', 'Renumber tags…', 'tag'),
         cmd('edit.tagRegistry', 'Tag registry…', 'list'),
+        cmd('edit.table', 'Edit table…', 'table'), // js/grid.js
       ],
     },
     {
