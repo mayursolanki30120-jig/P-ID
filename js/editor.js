@@ -2509,7 +2509,7 @@
       const def = st.doc.symbolDef(it);
       if (def.instrument) {
         const old = String((it.props && it.props.loop) || '');
-        if (!loops.has(old)) loops.set(old, String(loop++));
+        if (!loops.has(old)) { while (PID.TagLib.blockedLoop(settings().tags, loop)) loop++; loops.set(old, String(loop++)); }
         it.props = Object.assign({}, it.props, { loop: loops.get(old) });
         it.tag = '';
       } else if (def.tagPrefix) {
@@ -2518,7 +2518,8 @@
         const m = /^(.+?)-(\d+)$/.exec(String(it.tag || ''));
         if (m) {
           if (!counters.has(m[1])) counters.set(m[1], parseInt(/(\d+)$/.exec(st.doc.nextTag(m[1]))[1], 10));
-          const n = counters.get(m[1]);
+          let n = counters.get(m[1]);
+          while (PID.TagLib.blocked(settings().tags, `${m[1]}-${n}`)) n++;
           counters.set(m[1], n + 1);
           it.tag = `${m[1]}-${n}`;
         }
@@ -2781,12 +2782,13 @@
     const start = Math.max(0, Math.floor(+settings().tagStart || 101));
     const byPos = (a, b) => (a.x - b.x) || (a.y - b.y);
     const patches = [];
-    const numbering = (sets, oldNums) => {
+    // taken(n): numbers the tag registry reserves or retired are skipped
+    const numbering = (sets, oldNums, taken) => {
       sets.sort((a, b) => byPos(a.pos, b.pos));
-      if (!scoped) return sets.map((s, i) => start + i);
-      const pool = Array.from(new Set(oldNums)).sort((a, b) => a - b);
-      let next = (pool.length ? pool[pool.length - 1] : start - 1) + 1;
-      while (pool.length < sets.length) pool.push(next++);
+      const own = scoped ? Array.from(new Set(oldNums)).sort((a, b) => a - b) : [];
+      const pool = own.filter(n => !taken(n));
+      let next = own.length ? own[own.length - 1] + 1 : start;
+      for (; pool.length < sets.length; next++) if (!taken(next)) pool.push(next);
       return pool;
     };
     // equipment, valves, ... grouped by prefix
@@ -2809,7 +2811,7 @@
       }
       sets.forEach(s => { s.pos = s.members.map(x => x.c).sort(byPos)[0]; });
       const pad = Math.max(0, ...list.map(e => (e.num.length > 1 && e.num[0] === '0' ? e.num.length : 0)));
-      const nums = numbering(sets, list.map(e => parseInt(e.num, 10)));
+      const nums = numbering(sets, list.map(e => parseInt(e.num, 10)), n => !!PID.TagLib.blocked(settings().tags, prefix + n));
       sets.forEach((s, i) => {
         const n = String(nums[i]).padStart(pad, '0');
         for (const e of s.members) {
@@ -2829,7 +2831,7 @@
     }
     const lsets = Array.from(loopSets.values());
     lsets.forEach(s => { s.pos = s.members.slice().sort(byPos)[0]; });
-    const lnums = numbering(lsets, lsets.map(s => parseInt(s.num, 10)));
+    const lnums = numbering(lsets, lsets.map(s => parseInt(s.num, 10)), n => PID.TagLib.blockedLoop(settings().tags, n));
     const lpad = Math.max(0, ...lsets.map(s => (s.num.length > 1 && s.num[0] === '0' ? s.num.length : 0)));
     lsets.forEach((s, i) => {
       const n = String(lnums[i]).padStart(lpad, '0');

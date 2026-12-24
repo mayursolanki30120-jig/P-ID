@@ -475,6 +475,7 @@
       }
     }
     const start = doc && doc.settings ? +doc.settings.tagStart || 101 : 101;
+    const rules = doc && doc.settings ? doc.settings.tags : null;
     return {
       used, loops,
       has: t => used.has(up(t)),
@@ -482,13 +483,13 @@
       next(prefix, base) {
         if (!prefix) return '';
         let n = Math.max(start, +base || start);
-        while (used.has(up(`${prefix}-${n}`))) n++;
+        while (used.has(up(`${prefix}-${n}`)) || PID.TagLib.blocked(rules, `${prefix}-${n}`)) n++;
         return this.take(`${prefix}-${n}`);
       },
       loop(fn, prefer) {
         const v = up(fn).charAt(0);
         let n = Math.max(start, parseInt(prefer, 10) || start);
-        while (loops.has(v + '|' + n)) n++;
+        while (loops.has(v + '|' + n) || PID.TagLib.blockedLoop(rules, n)) n++;
         loops.add(v + '|' + n);
         return String(n);
       },

@@ -188,7 +188,7 @@
         const m = /-(\d{2,5})[A-Z]?$/.exec(String(st.mentioned[i].ref || ''));
         if (m) { n = parseInt(m[1], 10); break; }
       }
-      while (st.usedTags.has(`${prefix}-${n}`) || existing.has(`${prefix}-${n}`)) n++;
+      while (st.usedTags.has(`${prefix}-${n}`) || existing.has(`${prefix}-${n}`) || (doc && PID.TagLib.blocked(doc.settings && doc.settings.tags, `${prefix}-${n}`))) n++;
       const t = `${prefix}-${n}`;
       st.usedTags.add(t);
       return t;

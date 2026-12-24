@@ -1135,3 +1135,13 @@ On `file://` it does nothing.
   The line-list generator (`designOfEnds` in docs-gen.js) prefers the line's own design values over the equipment's.
 - Browser tests: `tests/e2e/specs.spec.mjs`.
 
+## 19. Tag rules and registry (`js/tags-lib.js`, `js/tags.js`)
+
+- `PID.TagLib` (pure; loaded before model.js) is the only place that decides a next number. Rules are in
+  `doc.settings.tags = {v: 1, format, area, digits, keepDeleted, reserved, retired}`; without them numbering is
+  `PREFIX-<highest + 1>`. `Doc.nextTag(prefix, {skip})` and `Doc.nextLoop({skip})` call it. New code that makes tags must
+  use those, or test candidates with `TagLib.blocked` / `blockedLoop` (as paste, Renumber and AutoDraw do).
+- `Doc.tagItems()` gives the items whose tags count; js/sheets.js overrides it to include every sheet.
+- `Doc.commit()` emits `doc:precommit` on the bus while the document is dirty. `PID.Tags` uses it to add the tags of
+  deleted items to `retired`, so the deletion and the list change are one undo step.
+- Check rules: `tag.blocked`, `tag.format`. Tests: `tests/unit/tags-lib.test.mjs`, `tests/e2e/tags.spec.mjs`.

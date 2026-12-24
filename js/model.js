@@ -666,6 +666,7 @@
      *  do not create a commit. */
     commit(label = 'Edit') {
       if (!this.dirty) return false;
+      if (this._forwarding()) PID.bus.emit('doc:precommit', { label }); // last chance to add to this undo step (js/tags.js)
       this.dirty = false;
       const sig = this._signature();
       if (sig === this._committedSig) return false;
@@ -683,30 +684,22 @@
       return this.data.items.filter(p => p.type === 'pipe' && ((p.from && p.from.item === itemId) || (p.to && p.to.item === itemId)));
     }
 
-    /** Next free tag for a prefix: max existing number + 1, at least settings.tagStart. 'P' -> 'P-102'. */
-    nextTag(prefix) {
-      prefix = str(prefix).trim();
-      if (!prefix) return '';
-      const re = new RegExp('^' + escRe(prefix) + '-(\\d+)', 'i');
-      let max = this.settings.tagStart - 1;
-      for (const it of this.data.items) {
-        const m = it.tag && re.exec(it.tag);
-        if (m) max = Math.max(max, parseInt(m[1], 10));
-      }
-      return `${prefix}-${max + 1}`;
+    /** Items whose tags and loop numbers count as used (js/sheets.js adds the other sheets of the project). */
+    tagItems() { return this.data.items; }
+
+    /** Next free tag for a prefix under the project's tag rules (js/tags-lib.js): highest number + 1, at least
+     *  settings.tagStart. 'P' -> 'P-102'. opts.skip: an item whose own tag does not count. */
+    nextTag(prefix, opts) {
+      const skip = opts && opts.skip;
+      return PID.TagLib.nextTag(this.settings.tags, prefix, this.tagItems().filter(i => i && i.tag && !(skip && i.id === skip.id)).map(i => i.tag), this.settings.tagStart);
     }
 
     /** Next free instrument loop number (string), at least settings.tagStart. */
-    nextLoop() {
-      let max = this.settings.tagStart - 1;
-      for (const it of this.data.items) {
-        if (it.type !== 'component') continue;
-        const def = this.symbolDef(it);
-        if (!def.instrument) continue;
-        const m = /(\d+)/.exec(str(it.props && it.props.loop));
-        if (m) max = Math.max(max, parseInt(m[1], 10));
-      }
-      return String(max + 1);
+    nextLoop(opts) {
+      const skip = opts && opts.skip;
+      const loops = this.tagItems().filter(i => i && i.type === 'component' && !(skip && i.id === skip.id) && this.symbolDef(i).instrument)
+        .map(i => i.props && i.props.loop);
+      return PID.TagLib.nextLoop(this.settings.tags, loops, this.settings.tagStart);
     }
 
     /** First item whose tag equals `tag` (exact match preferred, then case-insensitive). */

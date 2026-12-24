@@ -220,6 +220,7 @@
     ['Simulation', 'Sim', 'Preparing the process simulation…'],  // js/sim.js (+ js/sim-model.js): view.simulate
     ['Sheets', 'Sheets', 'Preparing the sheet tabs…'],  // js/sheets.js: multi-sheet projects (tabs under the canvas)
     ['Process data', 'ProcData', 'Preparing the process calculations…'],  // js/procdata*.js: Calc tab, stream table, line sizing
+    ['Tag registry', 'Tags', 'Loading the tag registry…'],  // js/tags*.js: naming rules, reserved and retired tags
     ['Piping classes', 'Specs', 'Loading the piping classes…'],  // js/specs*.js: piping classes, rating and spec-break checks
     ['Documents', 'Docs', 'Preparing the engineering documents…'],  // js/docs*.js: datasheets, lists, loop sheets, HAZOP
     ['Data exchange', 'Exchange', 'Preparing import and export…'],  // js/exchange*.js: DEXPI, DXF, glTF/OBJ, underlay, backup
@@ -541,6 +542,7 @@
         cmd('edit.lock', 'Lock', 'lock'),
         cmd('edit.unlock', 'Unlock', 'unlock'),
         cmd('edit.renumber', 'Renumber tags…', 'tag'),
+        cmd('edit.tagRegistry', 'Tag registry…', 'list'),
       ],
     },
     {

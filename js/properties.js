@@ -1178,9 +1178,6 @@
    * Component panel
    * ============================================================================================================== */
 
-  function otherTags(d, self) {
-    return d.items.filter(i => i !== self && i.type === 'component' && i.tag).map(i => String(i.tag));
-  }
   function duplicatesOf(d, it) {
     const t = String(it.tag || '').trim().toLowerCase();
     if (!t) return [];
@@ -1195,20 +1192,9 @@
     let prefix = String(def.tagPrefix || '').trim();
     if (!prefix) { const m = /^([A-Za-z]+)-?\d*/.exec(String(it.tag || '')); prefix = m ? m[1] : ''; }
     if (!prefix) return '';
-    const re = new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '-(\\d+)', 'i');
-    let max = tagStart(d) - 1;
-    for (const t of otherTags(d, it)) { const m = re.exec(t); if (m) max = Math.max(max, parseInt(m[1], 10)); }
-    return `${prefix}-${max + 1}`;
+    return d.nextTag(prefix, { skip: it });
   }
-  function nextFreeLoop(d, it) {
-    let max = tagStart(d) - 1;
-    for (const o of d.items) {
-      if (o === it || o.type !== 'component' || !d.symbolDef(o).instrument) continue;
-      const m = /(\d+)/.exec(String((o.props && o.props.loop) || ''));
-      if (m) max = Math.max(max, parseInt(m[1], 10));
-    }
-    return String(max + 1);
-  }
+  const nextFreeLoop = (d, it) => d.nextLoop({ skip: it });
 
   function symbolMenu(d, it, def, anchor) {
     const D = PID.Designer;

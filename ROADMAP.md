@@ -263,7 +263,10 @@ migration of free `Data:` text are still open. D1 done (22 Dec): B31.3 eq. 3a wa
 tolerance, per-class allowable stresses (typical, unverified values on the steel starters), panel line and `spec.wall`
 rule; thick-wall (t ≥ D/6) is flagged but not calculated, and above 482 °C is not checked. D2 done (22 Dec) for B16.5 classes 150/300/600 in
 groups 1.1, 2.2 and 2.3: class limits (`spec.flange`) and line design conditions against the flange rating. Not yet: other
-groups and classes, EN 1092-1, ratings per nozzle. Next: A4, then B2/B4.
+groups and classes, EN 1092-1, ratings per nozzle. A4 partly done (22 Dec): tag registry
+across sheets with CSV, tag format with area code and padding, reserved and never-reuse lists respected by every automatic
+numbering and by Renumber. Not yet: lifecycle status, formats for instrument tags, KKS presets, the format in AI-made
+drawings, renumbering across sheets. Next: B4 with I2, then B2.
 
 **Suggested first five tasks (Phase 0, all independent):**
 1. Commit the e2e suite and add GitHub Actions CI (K4 + K5).

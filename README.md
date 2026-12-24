@@ -107,12 +107,22 @@ Right-click anything for a context menu with the commands that apply to it.
 - **Copy and paste** (`Ctrl+C` / `Ctrl+V`) also works between projects and keeps connections inside the copied
   group. `Ctrl+D` duplicates.
 - **Locked items** (`Ctrl+L`) cannot be moved or deleted until you unlock them (`Ctrl+Shift+L`).
-- **Renumber tags** (Edit menu) renumbers the selection (or the whole drawing) from left to right.
+- **Renumber tags** (Edit menu) renumbers the selection (or the whole drawing) from left to right. It skips numbers the
+  tag registry reserves or has retired.
+- **Tag registry…** (Edit menu) lists every tag of every sheet with its state (used, duplicate, reserved, retired); search
+  it, jump to an item with **Show**, or save it as CSV. It also holds the project's tag rules:
+  - **Format** for new equipment and valve tags, for example `{area}-{type}-{seq}{suffix}` with area `10` and 4 digits
+    gives `10-P-0101`. Existing tags do not change; *Check* lists the ones that do not follow the format. Instrument tags
+    stay function letters + loop number, and drawings made by the AI Assistant still use `P-101` style tags.
+  - **Reserved** tags or ranges (`P-110..P-119  future pumps`, or `LOOP-200..LOOP-299` for instrument loops) that
+    automatic numbering skips.
+  - **Never reuse the tags of deleted items** (off by default) keeps the tag of each deleted item as *retired*. Undoing
+    the deletion brings the tag back; **Release** frees a retired tag.
 
 ### Checking the drawing ("Check" tab)
 
-The **Check** tab (shield icon, the fifth tab of the right panel) checks the drawing against 29 rules: the 17 P&ID rules
-below, 10 process-data rules (line velocity and pressure drop, missing stream data …, section 15) and 2 multi-sheet
+The **Check** tab (shield icon, the fifth tab of the right panel) checks the drawing against 37 rules: the 17 P&ID rules
+below, 6 piping-class rules (section 15), 2 tag rules (reserved or retired tag in use, tag not in the project format), 10 process-data rules (line velocity and pressure drop, missing stream data …, section 15) and 2 multi-sheet
 rules (off-page connectors linked across sheets, tags unique across sheets, section 14). Open it with the
 toolbar **Check** button (its badge shows the number of errors and warnings), **Tools ▸ Check drawing** or `Alt+K`. With
 **Live check** on (the default, remembered per browser) the drawing is checked again shortly after every change, undo and load.
