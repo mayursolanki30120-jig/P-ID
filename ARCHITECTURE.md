@@ -393,6 +393,7 @@ See §14 for the full as-built pipes contract (tee connections, overlay layers, 
 ## 8. store.js / history.js / projects.js
 ```js
 PID.Store: init() -> Promise; listProjects(); getProject(id); putProject(p); deleteProject(id);
+           projectState(id) -> 'ok'|'missing'|'unreadable'; replaceProject(p) (writes without reading first)   // §17.6
            listVersions(projectId); getVersion(id); putVersion(v); deleteVersion(id);
            listActivity(projectId, {limit}); addActivity(projectId, kind, text, data?); clearActivity(projectId);
            listLibrary(); putLibrarySymbol(def); deleteLibrarySymbol(id); getMeta(key); setMeta(key, value); backend ('indexeddb'|'localstorage'|'memory')
@@ -1136,6 +1137,20 @@ download. Meta keys `health.lastBackup`, `health.firstSeen`, `health.snoozeUntil
 Only over http(s): adds the manifest link and registers `sw.js` (network first, cache fallback, everything precached at
 install). The manifest's `file_handlers` let the installed app open `.pid.json` files through `PID.FileLink.openHandle`.
 On `file://` it does nothing.
+
+### 17.6 Recovery of damaged drawings
+`Model.inspect(json, count)` → `{ok, broken, items, lost, problems}` looks at a stored drawing before `migrate()` makes the
+best of it; `count` is `stats.items` of the record. `inspect(migrate(x)).ok` always holds, so a drawing is recovered once.
+- `Projects.open()` inspects first. `rescue()` keeps the stored drawing as a version with `damaged: true`, then stores the
+  newest version without damage (structure broken, or more than half of the items lost) or the drawing without the lost
+  items. If the version cannot be kept, or nothing is readable, nothing is written. A record that cannot be read is tried
+  again for 1.5 s first; it cannot be kept as a version, because that would need reading it.
+- When `doc.load` throws, the project that was open stays open, so autosave cannot write into the wrong project.
+- `Store`: when `getAll` fails, lists are read record by record; an unreadable project is listed as `{id, unreadable: true}`.
+  A failing read no longer switches the backend when the database itself opens. Local-storage entries that are not valid
+  JSON are kept.
+- `Health.checkAll()` inspects every project and version; `Exchange.collectBackup()` returns `missing`.
+Tests: `model-inspect` (unit), `recovery.spec` (browser).
 
 ## 18. Piping classes (`js/specs-lib.js`, `js/specs.js`)
 

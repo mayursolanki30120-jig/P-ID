@@ -250,8 +250,8 @@ Phase 5  Long tail         D5–D11 E5 E7–E9 F4 F9 F10 G4 G5 H4 H6 I5 I6 I8 I1
 **Phase 0 status (21 Dec 2026):** done — K3 (calc golden tests, which found and fixed a fluid-matching bug), K4 (browser
 tests from `file://` and http), K5 (GitHub Actions), K7 (numbered migration chain, newer-schema warning), K8 (storage
 status, full-storage warning, backup reminder), K9 (Content-Security-Policy, hostile-import test), F6 (Save to file), F7
-(installable app, offline), H8 (one model list, Claude Fable 5.2 added). Still open from Phase 0: K8's *recovery from the
-last good version* and a corruption test; a Firefox/Safari run of the browser tests.
+(installable app, offline), H8 (one model list, Claude Fable 5.2 added). Added 24 Dec: K8's recovery
+from the last good version, with corruption tests. Still open from Phase 0: a Safari run of the browser tests.
 
 **Phase 1 status (21 Dec 2026), first slice — piping classes:** A1 partly done: project classes in
 `doc.settings.specs`, six starter classes (CS 150#/300#, SS316 150#/300#, PVC-U, hygienic; no lined-steel class yet),

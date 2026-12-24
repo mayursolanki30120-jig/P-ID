@@ -510,6 +510,11 @@ components panel below 760 px); open them again with `Ctrl+Shift+B` / `Ctrl+B`. 
 - **Help ▸ Storage and backup status…** shows where your projects are stored, how much space they use, whether the browser
   protects them from clean-up and when you last backed up. The app asks the browser to keep its storage, warns when it is
   over 80 % full, and reminds you to back up when projects have changed and the last backup is more than 14 days old.
+- A stored drawing can get damaged, for example by a disk error. The app notices when you open the project and tells you.
+  If only some items cannot be read, the drawing opens without them; otherwise its last version without damage opens. What
+  was found is first kept as the version *Damaged drawing, as found*, unless the browser cannot read it at all. When there
+  is nothing to recover from, nothing is changed. **Look for damage** in *Storage and backup status* checks every stored
+  drawing and version. Saved versions (`Ctrl+S`) and backups are what makes recovery possible.
 
 **Keep a project in a real file:** **File ▸ Save to file…** (`Ctrl+Shift+S`) links the open project to a `.pid.json` file
 you choose — for example in a OneDrive, SharePoint or Git folder — and every change is then also written to that file.

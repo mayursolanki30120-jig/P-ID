@@ -10,7 +10,9 @@
  *
  * Every public method returns a Promise that never rejects. Failures resolve to null / [] / false, are logged with
  * console.warn and reported to the user with a (rate-limited) toast. "Storage full" errors prune old automatic
- * versions (then old activity, then version thumbnails) and retry. Writes are announced on PID.bus
+ * versions (then old activity, then version thumbnails) and retry. One damaged record does not take the others with it:
+ * lists are then read record by record, and a project that cannot be read stays in listProjects() as {id, unreadable:
+ * true} (projectState(id) tells it from a deleted one; js/projects.js recovers it). Writes are announced on PID.bus
  * ('projects:change', 'versions:change', 'activity:change', 'library:stored' — detail {store, op, remote, ...}) and
  * to other tabs through BroadcastChannel (re-emitted there with remote: true).
  */
@@ -144,12 +146,27 @@
       return this.run(store, 'readonly', (os, out) => { os.get(key).onsuccess = e => { out.value = e.target.result || null; }; });
     }
     getAll(store) {
-      return this.run(store, 'readonly', (os, out) => { os.getAll().onsuccess = e => { out.value = e.target.result || []; }; });
+      return this.run(store, 'readonly', (os, out) => { os.getAll().onsuccess = e => { out.value = e.target.result || []; }; })
+        .catch(e => this.oneByOne(store, e));
+    }
+    /** getAll() fails as a whole when one record is damaged. Read them one at a time then, and leave that one out. */
+    async oneByOne(store, why, index, value) {
+      const keys = await this.run(store, 'readonly', (os, out) => {
+        const req = index ? os.index(index).getAllKeys(IDBKeyRange.only(value)) : os.getAllKeys();
+        req.onsuccess = () => { out.value = req.result || []; };
+      }).catch(() => { throw why; });
+      const list = [];
+      for (const key of keys) {
+        // eslint-disable-next-line no-await-in-loop
+        const rec = await this.get(store, key).catch(() => (store === 'projects' ? { id: key, unreadable: true } : null));
+        if (rec) list.push(rec);
+      }
+      return list;
     }
     getAllBy(store, index, value) {
       return this.run(store, 'readonly', (os, out) => {
         os.index(index).getAll(IDBKeyRange.only(value)).onsuccess = e => { out.value = e.target.result || []; };
-      });
+      }).catch(e => this.oneByOne(store, e, index, value));
     }
     countBy(store, index, value) {
       return this.run(store, 'readonly', (os, out) => { os.index(index).count(IDBKeyRange.only(value)).onsuccess = e => { out.value = e.target.result || 0; }; });
@@ -243,7 +260,8 @@
       this.name = name;
       this.ls = ls || null;
       this.maps = {};
-      STORE_NAMES.forEach(s => { this.maps[s] = new Map(); });
+      this.damaged = {}; // keys of entries that are there but cannot be read
+      STORE_NAMES.forEach(s => { this.maps[s] = new Map(); this.damaged[s] = new Set(); });
       if (this.ls) this.loadAll();
     }
     lsKey(store, key) { return `${LS_PREFIX}${store}:${key}`; }
@@ -257,16 +275,17 @@
       }
     }
     loadKey(k, p) {
-      try {
-        const v = JSON.parse(this.ls.getItem(k));
-        if (isObj(v)) this.maps[p.store].set(p.key, v); else this.maps[p.store].delete(p.key);
-      } catch (e) { /* skip corrupt entries */ }
+      let v = null;
+      try { v = JSON.parse(this.ls.getItem(k)); } catch (e) { v = null; }
+      if (isObj(v)) this.maps[p.store].set(p.key, v); else this.maps[p.store].delete(p.key);
+      this.damaged[p.store][isObj(v) ? 'delete' : 'add'](p.key);
     }
     /** Re-read one record, or a whole store when `key` is omitted, from localStorage (changes made by other tabs). */
     refresh(store, key) {
       if (!this.ls || !this.maps[store]) return;
       if (key === undefined || key === null) {
         this.maps[store].clear();
+        this.damaged[store].clear();
         for (let i = 0; i < this.ls.length; i++) {
           const k = this.ls.key(i);
           const p = parseLsKey(k);
@@ -275,18 +294,12 @@
         return;
       }
       const k = this.lsKey(store, key);
-      if (this.ls.getItem(k) === null) this.maps[store].delete(String(key));
-      else this.loadKey(k, { store, key: String(key) });
+      if (this.ls.getItem(k) === null) { this.maps[store].delete(String(key)); this.damaged[store].delete(String(key)); } else this.loadKey(k, { store, key: String(key) });
     }
     /** Apply a change made by another tab (storage event). */
-    applyRemote(k, newValue) {
+    applyRemote(k) {
       const p = parseLsKey(k);
-      if (!p) return null;
-      if (newValue === null || newValue === undefined) this.maps[p.store].delete(p.key);
-      else {
-        try { const v = JSON.parse(newValue); if (isObj(v)) this.maps[p.store].set(p.key, v); } catch (e) { return null; }
-      }
-      return p;
+      if (p) this.refresh(p.store, p.key);
     }
     write(store, rec) {
       const key = keyOf(store, rec);
@@ -294,14 +307,23 @@
       const json = JSON.stringify(rec);
       if (this.ls) this.ls.setItem(this.lsKey(store, key), json); // may throw QuotaExceededError
       this.maps[store].set(String(key), JSON.parse(json));
+      this.damaged[store].delete(String(key));
       return rec;
     }
     remove(store, key) {
       if (this.ls) { try { this.ls.removeItem(this.lsKey(store, key)); } catch (e) { /* ignore */ } }
+      this.damaged[store].delete(String(key));
       return this.maps[store].delete(String(key));
     }
-    async get(store, key) { const v = this.maps[store].get(String(key)); return v ? clone(v) : null; }
-    async getAll(store) { return Array.from(this.maps[store].values(), clone); }
+    async get(store, key) {
+      const v = this.maps[store].get(String(key));
+      if (!v && this.damaged[store].has(String(key))) throw new Error(`${this.lsKey(store, key)} cannot be read`);
+      return v ? clone(v) : null;
+    }
+    async getAll(store) {
+      const list = Array.from(this.maps[store].values(), clone);
+      return store === 'projects' ? list.concat(Array.from(this.damaged.projects, id => ({ id, unreadable: true }))) : list;
+    }
     async getAllBy(store, index, value) {
       const path = (SCHEMA[store].indexes.find(x => x[0] === index) || [])[1] || index;
       const out = [];
@@ -482,12 +504,16 @@
 
     /* ---------------------------------------------- projects ------------------------------------------------- */
 
-    /** All projects without their documents, most recently updated first. */
+    /** All projects without their documents, most recently updated first. One that is damaged: {id, name, unreadable: true}. */
     listProjects() {
       return safe('listProjects', [], async () => {
         const all = await call('getAll', 'projects');
-        return all.map(stripDoc).sort(byField('updatedAt'));
+        return all.map(p => (p.unreadable ? { id: p.id, name: 'Project that cannot be read', unreadable: true } : stripDoc(p))).sort(byField('updatedAt'));
       });
+    },
+    /** Why getProject(id) gives nothing: 'missing' (deleted, or never there) or 'unreadable' (damaged). Else 'ok'. */
+    projectState(id) {
+      return safe('projectState', 'unreadable', async () => ((await call('get', 'projects', String(id))) ? 'ok' : 'missing'));
     },
     /** Full project record incl. doc, or null. */
     getProject(id) {
@@ -499,6 +525,17 @@
     putProject(p) {
       if (!isObj(p) || !p.id) return Promise.resolve(null);
       return Store.updateProject(p.id, p, p);
+    },
+    /** Store a whole project over whatever is there, without reading that first (it may be damaged). Resolves the record
+     *  without doc, or null. */
+    replaceProject(p) {
+      if (!isObj(p) || !p.id) return Promise.resolve(null);
+      return safeWrite('replaceProject', async () => {
+        const t = Store.now(), rec = Object.assign({ name: 'Untitled project', description: '', thumb: '', createdAt: t, updatedAt: t }, clone(p), { stats: docStats(p.doc) });
+        await writeWithQuota(() => call('put', 'projects', rec));
+        announce('projects', 'put', { id: rec.id, updatedAt: rec.updatedAt });
+        return stripDoc(rec);
+      });
     },
     /** Atomically merge `patch` into a stored project. When the project does not exist it is created from `base`
      *  (if given), otherwise nothing is written. Resolves the record without doc, or null. */
@@ -753,11 +790,14 @@
     } catch (e) {
       if (b.name !== 'indexeddb' || !isBrokenConnection(e)) throw e;
       if (backend !== b) return backend[method](...args); // another call already switched
+      let open = false;
       try {
         b.attach(await openIDB());
+        open = true;
         return await b[method](...args);
       } catch (e2) {
-        if (isQuotaError(e2)) throw e2;
+        // the database opens again and only this cannot be read: a damaged record is no reason to leave all the others
+        if (isQuotaError(e2) || (open && /^(get|count|activity)/.test(method))) throw e2;
         const ls = localStorageOrNull();
         backend = ls ? new MapBackend('localstorage', ls) : new MapBackend('memory', null);
         Store.backend = backend.name;
@@ -862,7 +902,8 @@
       const p = parseLsKey(k);
       let rec = null;
       try { rec = JSON.parse(ls.getItem(k)); } catch (e) { rec = null; }
-      if (isObj(rec) && keyOf(p.store, rec) !== undefined) {
+      if (!isObj(rec)) continue; // cannot be read: leave it where it is
+      if (keyOf(p.store, rec) !== undefined) {
         const cur = await idb.get(p.store, keyOf(p.store, rec));
         if (!cur || stamp(rec) > stamp(cur)) await idb.put(p.store, rec); // a failure keeps the local copy
         moved++;
@@ -916,7 +957,7 @@
       storageListener = ev => {
         if (!backend || backend.name !== 'localstorage' || !ev.key) return;
         if (ev.storageArea && ev.storageArea !== backend.ls) return;
-        backend.applyRemote(ev.key, ev.newValue);
+        backend.applyRemote(ev.key);
       };
       window.addEventListener('storage', storageListener);
     }

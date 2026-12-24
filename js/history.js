@@ -1090,6 +1090,8 @@
     if (!ensureBound() || !needProject()) return false;
     const v = await loadVersion(id);
     if (!v) return false;
+    const found = PID.Model.inspect(v.doc, v.stats && v.stats.items), damage = found.ok ? '' : found.problems.join('; ');
+    if (damage && !found.items) { toast(`“${v.name}” cannot be restored: ${damage}.`, 'error', { timeout: 8000 }); return false; }
     if (drawingSig(v.doc) === drawingSig(state.doc.toJSON())) {
       if (opts.confirm !== false) toast(`The drawing already matches “${v.name}”.`, 'info');
       return false;
@@ -1098,6 +1100,7 @@
       const msg = el('div', { class: 'hx-restore-msg' },
         thumbEl(v.thumb, 'hx-restore-thumb', v.name),
         el('div', { class: 'stack' },
+          damage ? el('div', { class: 'dialog-message' }, `This version is damaged: ${damage}. You get what can be read.`) : null,
           el('div', { class: 'dialog-message' }, 'Replace the current drawing with ', el('b', null, v.name), ` from ${PID.fmtDate(v.createdAt)}?`),
           el('div', { class: 'dialog-message dim' }, 'The current drawing is kept as the automatic version “Before restore”, and you can undo the restore with Ctrl+Z.')));
       const ok = await UI.confirm(msg, { title: 'Restore version', okLabel: 'Restore', width: 520 });

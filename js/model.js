@@ -143,6 +143,7 @@
     defaultSheet,
     defaultSettings,
     migrate,
+    inspect,
     normalizeItem,
     itemBBox,
     instrumentTag,
@@ -297,6 +298,38 @@
     return n >= 1 ? n : 1;
   }
 
+  /** What normalizeItem() can keep. */
+  const readable = it => isObj(it) && ITEM_TYPES.indexOf(it.type) >= 0 && (it.type !== 'pipe' || (Array.isArray(it.points) && it.points.filter(p => Array.isArray(p) || isObj(p)).length > 1));
+
+  /** Can a stored drawing be read in full? migrate() makes the best of anything: a damaged drawing would open as an emptier
+   *  one, and the next autosave would write that over what is left of it. `count` = the items its open sheet had when it was
+   *  stored (Store.docStats), when known. -> {ok, broken, items, lost, problems: [text]}; broken = more is wrong than single
+   *  items, items = how many can be read, lost = how many cannot. */
+  function inspect(json, count) {
+    let src = json;
+    if (typeof src === 'string') { try { src = JSON.parse(src); } catch (e) { src = null; } }
+    if (!isObj(src)) return { ok: false, broken: true, items: 0, lost: num(count), problems: ['there is no drawing in it'] };
+    if (!Array.isArray(src.items) && isObj(src.doc) && Array.isArray(src.doc.items)) src = src.doc; // a wrapped record, as in migrate()
+    const problems = [], list = isObj(src.sheets) && Array.isArray(src.sheets.list) ? src.sheets.list : null;
+    if (src.sheets !== undefined && src.sheets !== null && !list) problems.push('its list of sheets is missing');
+    const open = list && (list.find(e => isObj(e) && e.id === src.sheets.active) || list.find(e => isObj(e) && !e.items));
+    const pages = [{ name: list && list.length > 1 ? `sheet "${(open && open.name) || 1}"` : 'the sheet', sheet: src.sheet, items: src.items, count: num(count) }];
+    for (const [i, e] of (list || []).entries()) {
+      if (!isObj(e)) problems.push(`sheet ${i + 1} is missing`);
+      else if (e !== open) pages.push({ name: `sheet "${e.name || i + 1}"`, sheet: e.sheet, items: e.items, count: 0 });
+    }
+    for (const p of pages) if (!isObj(p.sheet) || !Array.isArray(p.items)) problems.push(`the ${isObj(p.sheet) ? 'items' : Array.isArray(p.items) ? 'format and title block' : 'contents'} of ${p.name} are missing`);
+    const broken = problems.length > 0;
+    let items = 0, lost = 0;
+    for (const p of pages) {
+      const all = Array.isArray(p.items) ? p.items : [], good = all.filter(readable).length;
+      items += good;
+      lost += Math.max(all.length, p.count) - good;
+    }
+    if (lost) problems.push(`${lost} of ${items + lost} items cannot be read`);
+    return { ok: !problems.length, broken, items, lost, problems };
+  }
+
   /** Multi-sheet projects (js/sheets.js): doc.data.sheets = {v, active, list:[{id, name, sheet, items}]}. The active
    *  sheet lives in data.sheet / data.items (its list entry holds null); other entries keep their own sheet + items.
    *  Absent = a single-sheet drawing (all older documents). Repairs a damaged structure or drops it. */
@@ -320,7 +353,7 @@
     for (const e of s.list) {
       if (e === act) continue;
       if (!e.sheet) e.sheet = defaultSheet();
-      if (!e.items) e.items = [];
+      e.items = (e.items || []).filter(readable); // as on the open sheet; the rest is put right when it is opened
     }
   }
 
