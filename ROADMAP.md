@@ -276,7 +276,9 @@ insulation, tracing and PWHT fields, their checks, the line list and the assista
 (design P and T are still text there), reading free `Data:` text, tracing drawn along the line, the fields in standard
 DEXPI attributes. I1 done (24 Dec): edit table for lines, equipment, valves, instruments and
 other symbols on all sheets, with fill, copy and paste. Not yet: choosing and freezing columns, number series when filling
-down, find and replace. Next: G1.
+down, find and replace. G1 done (24 Dec): Excel export and import of the
+edit table with review and conflicts. Not yet: making new items from Excel, importing lists made elsewhere, CSV. That
+completes the first five Phase 1 follow-ups; D3 (pump curves) is still open.
 
 **Suggested first five tasks (Phase 0, all independent):**
 1. Commit the e2e suite and add GitHub Actions CI (K4 + K5).

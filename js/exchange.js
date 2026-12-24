@@ -155,15 +155,25 @@
     for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
     return (c ^ 0xFFFFFFFF) >>> 0;
   }
-  async function streamBytes(bytes, Ctor, kind) {
+  /** limit: stop when the result is longer (a small file can unpack to an enormous one). */
+  async function streamBytes(bytes, Ctor, kind, limit = Infinity) {
     if (typeof Ctor === 'undefined') return null;
     try {
       const s = new Blob([bytes]).stream().pipeThrough(new Ctor(kind));
-      return new Uint8Array(await new Response(s).arrayBuffer());
+      if (limit === Infinity) return new Uint8Array(await new Response(s).arrayBuffer());
+      const r = s.getReader(), out = new Uint8Array(limit);
+      let n = 0;
+      for (;;) {
+        const { done, value } = await r.read();
+        if (done) return out.subarray(0, n);
+        if (n + value.length > limit) { await r.cancel(); return new Uint8Array(0); } // longer than the file says: a checksum error
+        out.set(value, n);
+        n += value.length;
+      }
     } catch (e) { return null; }
   }
   const deflateRaw = bytes => streamBytes(bytes, window.CompressionStream, 'deflate-raw');
-  const inflateRaw = bytes => streamBytes(bytes, window.DecompressionStream, 'deflate-raw');
+  const inflateRaw = (bytes, size) => streamBytes(bytes, window.DecompressionStream, 'deflate-raw', size);
 
   function dosTime(date) {
     const d = date instanceof Date ? date : new Date();
@@ -238,8 +248,8 @@
     },
 
     /** Read a zip (Blob | ArrayBuffer | Uint8Array) -> Promise<[{name, size, data: Uint8Array, text()}]>. Throws on
-     *  damaged archives, unsupported methods or CRC mismatches. */
-    async read(src) {
+     *  damaged archives, unsupported methods or CRC mismatches. opts.only(name) picks files, opts.max limits their size. */
+    async read(src, opts = {}) {
       const buf = src instanceof Uint8Array ? src : new Uint8Array(src instanceof Blob ? await src.arrayBuffer() : src);
       const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
       let eocd = -1;
@@ -250,6 +260,7 @@
       const count = dv.getUint16(eocd + 10, true);
       let p = dv.getUint32(eocd + 16, true);
       const out = [];
+      let total = 0;
       for (let n = 0; n < count; n++) {
         if (p + 46 > buf.length || dv.getUint32(p, true) !== 0x02014b50) throw new Error('damaged zip directory');
         const flags = dv.getUint16(p + 8, true);
@@ -263,13 +274,16 @@
         const name = flags & 0x0800 ? fromUtf8(nameBytes) : Array.from(nameBytes, b => String.fromCharCode(b)).join('');
         p += 46 + nl + xl + cl;
         if (/\/$/.test(name)) continue; // directory entry
+        if (opts.only && !opts.only(name)) continue;
+        total += usize;
+        if (opts.max && total > opts.max) throw new Error('too much data');
         if (dv.getUint32(lho, true) !== 0x04034b50) throw new Error(`damaged entry ${name}`);
         const start = lho + 30 + dv.getUint16(lho + 26, true) + dv.getUint16(lho + 28, true);
         const body = buf.subarray(start, start + csize);
         let data;
         if (method === 0) data = body;
         else if (method === 8) {
-          data = await inflateRaw(body);
+          data = await inflateRaw(body, usize);
           if (!data) throw new Error('this browser cannot decompress zip entries');
         } else throw new Error(`unsupported compression in ${name}`);
         if (data.length !== usize || crc32(data) !== crc) throw new Error(`checksum error in ${name}`);
@@ -349,6 +363,7 @@
       cmd('file.importJSON', 'Project file (.pid.json)…', 'file-text'),
       '-',
       cmd('exchange.importDEXPI', 'DEXPI / Proteus XML…', 'xml'),
+      cmd('excel.import', 'Excel table (.xlsx)…', 'table'), // js/excel.js
     ];
     if (PID.Underlay) items.push(cmd('underlay.import', 'Underlay to trace (SVG / PNG / JPG)…', 'trace'));
     items.push('-', cmd('exchange.restore', 'Restore backup (.zip)…', 'archive'));

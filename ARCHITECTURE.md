@@ -1182,6 +1182,16 @@ Tests: `linedata-lib` (unit), `linedata.spec` (browser).
   the focus; a cell's input exists only while typing.
 Tests: `grid-lib` (unit), `grid.spec` (browser).
 
+### 17.10 Excel round trip (`js/excel-lib.js`, `js/excel.js`)
+- `ExcelLib.spec` writes the tables of `GridLib` for `PID.XLSX` (styles `text`, `number`, `ro`; drop-down lists). Text cells have
+  the Excel format *Text*, so that `1/2` does not become a date. The hidden sheet `_original` holds the exported texts.
+- `ExcelLib.changes` compares three ways: Excel against the original (a change?), the original against the drawing (a
+  conflict?). Rows are found by key, or by item ids when a line was renumbered; columns by heading, in the file's units.
+- `Excel.readWorkbook` reads values from .xlsx (shared and inline strings, any namespace prefix). Limits on size, rows and
+  unpacked data; documents with a DTD are refused. `Zip.read` has `only` and `max` for this and stops at the declared size.
+- Applying goes through `GridLib.plan` and `Grid.apply`, as in the edit table.
+Tests: `excel-lib` (unit), `excel.spec` (browser).
+
 ## 18. Piping classes (`js/specs-lib.js`, `js/specs.js`)
 
 - `PID.SpecLib` is pure logic with no DOM: `STARTERS`, `normalizeClass`, `normalizeSettings`, `allowable(cls, T)`

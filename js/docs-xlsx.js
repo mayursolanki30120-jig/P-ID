@@ -15,6 +15,8 @@
  *   autoFilter: 'A4:L40' | {r, c, r2, c2},
  *   printTitleRows: [r0, r1],                // rows repeated at the top of every printed page (0-based, inclusive)
  *   landscape: bool, fitWidth: bool, paper: 'A4'|'A3'|'Letter',
+ *   hidden: bool,                             // the tab is not shown
+ *   validations: [{range: {r, c, r2, c2}, list: [text]}],  // drop-down lists
  *   header: '&L...&C...&R...', footer: '...'  // Excel header / footer codes (&P page, &N pages, &D date)
  * }
  * Style names for cells (s): 'title', 'subtitle', 'meta', 'metaLabel', 'head', 'cell', 'num', 'label', 'section',
@@ -147,7 +149,7 @@
   // style table: name -> cellXfs index (see stylesXML)
   const STYLE = {
     default: 0, title: 1, subtitle: 2, head: 3, cell: 4, num: 5, label: 6, section: 7, riskLow: 8, riskMed: 9, riskHigh: 10,
-    metaLabel: 11, meta: 12, group: 13, center: 14, muted: 15,
+    metaLabel: 11, meta: 12, group: 13, center: 14, muted: 15, text: 16, number: 17, ro: 18, // 16-18: js/excel-lib.js
   };
 
   function stylesXML() {
@@ -177,7 +179,7 @@
 <border><left/><right/><top/><bottom style="medium"><color rgb="FF1B2130"/></bottom><diagonal/></border>
 </borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="16">
+<cellXfs count="19">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>
 <xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>
@@ -194,6 +196,9 @@
 <xf numFmtId="0" fontId="4" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="49" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
+<xf numFmtId="49" fontId="3" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"/></xf>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
@@ -248,6 +253,9 @@
     const merges = Array.isArray(sh.merges) && sh.merges.length
       ? `<mergeCells count="${sh.merges.length}">${sh.merges.map(m => `<mergeCell ref="${rangeRef(m)}"/>`).join('')}</mergeCells>` : '';
     const af = sh.autoFilter ? `<autoFilter ref="${rangeRef(sh.autoFilter)}"/>` : '';
+    // drop-down lists; Excel takes at most 255 characters and no commas inside a choice. Other texts stay allowed.
+    const lists = (sh.validations || []).filter(v => v.list.length && v.list.join(',').length <= 255 && !v.list.some(x => /[,"]/.test(x)));
+    const dv = lists.length ? `<dataValidations count="${lists.length}">${lists.map(v => `<dataValidation type="list" errorStyle="warning" allowBlank="1" showErrorMessage="1" sqref="${rangeRef(v.range)}"><formula1>${esc(`"${v.list.join(',')}"`)}</formula1></dataValidation>`).join('')}</dataValidations>` : '';
     const fit = sh.fitWidth !== false;
     const setup = `<pageSetup paperSize="${PAPER[sh.paper] || 9}" orientation="${sh.landscape ? 'landscape' : 'portrait'}"${fit ? ' fitToWidth="1" fitToHeight="0"' : ''}/>`;
     const hf = sh.header || sh.footer
@@ -255,7 +263,7 @@
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
       `<sheetPr>${fit ? '<pageSetUpPr fitToPage="1"/>' : ''}</sheetPr><dimension ref="${dim}"/>${views}<sheetFormatPr defaultRowHeight="13.2"/>${colXML}` +
-      `<sheetData>${data}</sheetData>${af}${merges}<printOptions horizontalCentered="1"/>` +
+      `<sheetData>${data}</sheetData>${af}${merges}${dv}<printOptions horizontalCentered="1"/>` +
       '<pageMargins left="0.4" right="0.4" top="0.6" bottom="0.6" header="0.25" footer="0.25"/>' +
       `${setup}${hf}</worksheet>`;
   }
@@ -322,7 +330,7 @@
       data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
         '<bookViews><workbookView xWindow="0" yWindow="0" windowWidth="28800" windowHeight="15000" activeTab="0"/></bookViews>' +
-        `<sheets>${sheets.map((s, i) => `<sheet name="${esc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>` +
+        `<sheets>${sheets.map((s, i) => `<sheet name="${esc(s.name)}" sheetId="${i + 1}"${s.hidden ? ' state="hidden"' : ''} r:id="rId${i + 1}"/>`).join('')}</sheets>` +
         (defined.length ? `<definedNames>${defined.join('')}</definedNames>` : '') +
         '</workbook>',
     });
