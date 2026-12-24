@@ -708,6 +708,14 @@ textarea.grid-input { height: 84px; padding: 4px 6px; resize: both; }
 .grid-status { flex: 1; font-size: 12.5px; min-height: 18px; }
 .grid-count { font-size: 12px; }
 
+/* Changes from Excel (js/excel.js) */
+.xl-sum { margin: 0 0 8px; }
+.xl-problems { margin: 0 0 10px; padding-left: 18px; font-size: 12.5px; }
+.xl-list { max-height: 56vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+.xl-old { color: var(--text-dim); }
+.xl-new { font-weight: 600; }
+.xl-list .err td:not(:last-child) { opacity: .55; }
+
 .tags-modal .spec-err { font-size: 12px; }
 .tags-keep { display: block; margin: 8px 0; font-size: 13px; }
 .tags-bar { display: flex; gap: 10px; align-items: center; margin: 10px 0 6px; }

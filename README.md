@@ -185,6 +185,20 @@ works like a spreadsheet:
 * Tags that are used twice are red. Hatched cells do not exist for that item; locked items cannot be changed.
 * **Show on drawing** closes the table and selects the items.
 
+### Change data in Excel
+
+1. **File ▸ Export ▸ Excel table for editing** (or **Export to Excel** in the edit table) writes a workbook with one sheet
+   each for lines, equipment, valves, instruments and other symbols.
+2. Change the white cells in Excel and save. You can sort, filter, and move or delete columns. Leave the *Key* column as it
+   is: it says which item a row belongs to. Grey cells are for information only.
+3. **File ▸ Import ▸ Excel table…** lists every change with the value on the drawing and in Excel. Untick what you do not
+   want, then **Apply**: one undo step.
+
+* The workbook remembers the exported values. If somebody changed the same value on the drawing in the meantime, the change
+  is marked and not ticked. Values that cannot be used are listed with the reason.
+* Rows are never added or deleted on the drawing. Import only takes workbooks made by this export; the lists in
+  *Documents* are for reading and printing.
+
 ### Line data
 
 Select a line; **Line data** in Properties holds its operating pressure and temperature, lowest design pressure (**Full

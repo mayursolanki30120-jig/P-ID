@@ -346,7 +346,9 @@
         el('div', { class: 'grid-foot' }, status, count),
         el('p', { class: 'form-note' }, 'Type to change a cell. Ctrl+Enter puts the text in all selected cells, Ctrl+D fills down, Ctrl+C and Ctrl+V work with Excel. Changes go to the drawing at once, on all sheets.'),
       ],
-      buttons: [{ label: 'Close', primary: true }],
+      buttons: [
+        { label: 'Export to Excel', left: true, onClick: () => { PID.Commands.run('excel.export'); return false; } }, { label: 'Import from Excel…', left: true, onClick: () => { PID.Commands.run('excel.import'); return false; } }, // js/excel.js
+        { label: 'Close', primary: true }],
       onClose: () => {
         finish();
         open_ = null;

@@ -225,6 +225,7 @@
     ['Title blocks', 'TitleBlocks', 'Loading the title blocks…'],  // js/titleblock*.js: title block and border templates
     ['Piping classes', 'Specs', 'Loading the piping classes…'],  // js/specs*.js: piping classes, rating and spec-break checks
     ['Edit table', 'Grid', 'Loading the edit table…'],  // js/grid*.js: all items as an editable table
+    ['Excel tables', 'Excel', 'Loading the Excel exchange…'],  // js/excel*.js: export, change in Excel, import with review
     ['Line data', 'LineData', 'Loading the line data…'],  // js/linedata*.js: operating, test, tracing data; after the piping classes
     ['Documents', 'Docs', 'Preparing the engineering documents…'],  // js/docs*.js: datasheets, lists, loop sheets, HAZOP
     ['Data exchange', 'Exchange', 'Preparing import and export…'],  // js/exchange*.js: DEXPI, DXF, glTF/OBJ, underlay, backup
@@ -465,6 +466,7 @@
       cmd('file.exportSVG', 'SVG drawing', 'image'),
       cmd('file.exportPNG', 'PNG image…', 'image'),
       cmd('file.exportJSON', 'Project file (.pid.json)…', 'file-text'),
+      cmd('excel.export', 'Excel table for editing (.xlsx)', 'table'),  // js/excel.js
     ].concat(PID.Exchange && PID.Exchange.exportMenuItems ? PID.Exchange.exportMenuItems(cmd) : []);  // js/exchange.js
   }
   function alignItems() {
