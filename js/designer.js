@@ -24,7 +24,7 @@
   const SNAP_PX = 7;          // feature-snap tolerance in screen px
   const IMG_WARN = 300 * 1024;
   const STD_KEYS = {
-    equipment: ['service', 'data', 'designPressure', 'designTemp', 'material'],
+    equipment: ['service', 'data', 'designPressure', 'designTemp', 'material', 'lining'],
     instrument: ['fn', 'loop', 'loc'],
     inline: ['size'],
   };
