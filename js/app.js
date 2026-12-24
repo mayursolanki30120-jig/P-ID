@@ -224,6 +224,7 @@
     ['Layers', 'Layers', 'Loading the layers…'],  // js/layers*.js: Layers panel, layer states
     ['Title blocks', 'TitleBlocks', 'Loading the title blocks…'],  // js/titleblock*.js: title block and border templates
     ['Piping classes', 'Specs', 'Loading the piping classes…'],  // js/specs*.js: piping classes, rating and spec-break checks
+    ['Line data', 'LineData', 'Loading the line data…'],  // js/linedata*.js: operating, test, tracing data; after the piping classes
     ['Documents', 'Docs', 'Preparing the engineering documents…'],  // js/docs*.js: datasheets, lists, loop sheets, HAZOP
     ['Data exchange', 'Exchange', 'Preparing import and export…'],  // js/exchange*.js: DEXPI, DXF, glTF/OBJ, underlay, backup
     ['Version diff', 'Diff', 'Preparing version compare…'],  // js/diff.js: compare overlay, revision clouds

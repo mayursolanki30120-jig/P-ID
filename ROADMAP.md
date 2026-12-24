@@ -271,7 +271,10 @@ colour, Layers panel, Properties field, DXF layers. Not yet: layers in DEXPI fil
 B2 done
 (24 Dec): title block and border templates with a designer, logos, own fields, revision table layout, a library with
 import / export and a template for new projects. Not yet: the library in the project backup, different layouts per sheet
-size. Next: the rest of A3.
+size. A3 done for lines (24 Dec): operating, vacuum, test,
+insulation, tracing and PWHT fields, their checks, the line list and the assistant. Not yet: the same fields for equipment
+(design P and T are still text there), reading free `Data:` text, tracing drawn along the line, the fields in standard
+DEXPI attributes. Next: I1.
 
 **Suggested first five tasks (Phase 0, all independent):**
 1. Commit the e2e suite and add GitHub Actions CI (K4 + K5).

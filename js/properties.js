@@ -1697,6 +1697,7 @@
     const length = el('span', { class: 'pp-value mono' });
     bind({ sync() { const p = cur(); length.textContent = `${PID.fmt(PID.Geom.polylineLength(p.points || []) / MM, 1)} mm · ${Math.max(0, (p.points || []).length - 1)} segment${(p.points || []).length === 2 ? '' : 's'}`; } }).sync();
     if (PID.Specs && PID.Specs.propsSection) { const ss = guard(() => PID.Specs.propsSection(d, cur(), { section, row, numberInput, bind, act }), 'piping class'); if (ss) parts.push(ss); } // js/specs.js
+    if (PID.LineData && PID.LineData.propsSection) { const ls = guard(() => PID.LineData.propsSection(d, cur(), { section, row, trow, numberInput, selectInput, toggle, bind }), 'line data'); if (ls) parts.push(ls); } // js/linedata.js
     if (PID.ProcUI && PID.ProcUI.propsSection) { const ps = guard(() => PID.ProcUI.propsSection(d, cur(), { section }), 'process data'); if (ps) parts.push(ps); } // js/procdata-ui.js
     parts.push(section('route', 'Route', [
       row('From', endLinkBox('from')),

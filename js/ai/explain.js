@@ -536,7 +536,10 @@
       }
       const pr = it.props || {};
       const data = [['Size', pr.size], ['Piping class', pr.spec], ['Fluid', pr.fluid], ['Insulation', pr.insulation]].filter(x => str(x[1]).trim());
-      for (const k of Object.keys(pr)) if (['size', 'spec', 'fluid', 'insulation'].indexOf(k) < 0 && str(pr[k]).trim() && typeof pr[k] !== 'object') data.push([cap(k.replace(/([a-z])([A-Z])/g, '$1 $2')), pr[k]]);
+      for (const k of Object.keys(pr)) if (['size', 'spec', 'fluid', 'insulation'].indexOf(k) < 0 && str(pr[k]).trim() && typeof pr[k] !== 'object') {
+        const f = PID.LineDataLib && PID.LineDataLib.BY_KEY[k], u = f && typeof pr[k] === 'number' ? { pressure: ' barg', temp: ' °C', diameter: ' mm' }[f.q] : '';
+        data.push([f ? f.label : cap(k.replace(/([a-z])([A-Z])/g, '$1 $2')), f && f.options ? (f.options.find(o => o[0] === pr[k]) || [0, pr[k]])[1] : pr[k] + (u || '')]);
+      }
       if (data.length) out.push('**Data:** ' + data.map(([k, v]) => `${k}: ${v}`).join(' · '));
     } else if (it.type === 'component') {
       const d = ctx.def(it);

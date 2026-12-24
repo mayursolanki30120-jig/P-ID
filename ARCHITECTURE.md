@@ -1163,6 +1163,15 @@ Tests: `model-inspect` (unit), `recovery.spec` (browser).
   `Projects.create`), `importFile(file)`. Library: Store meta key `titleblock.library`.
 Tests: `titleblock-lib` (unit), `titleblock.spec` (browser).
 
+### 17.8 Line data (`js/linedata-lib.js`, `js/linedata.js`)
+- Fields in `pipe.props` (barg, °C, mm): `opP, opT, designP, designT, designTmin, designPmin, testP, testMedium (H|P|S), insThk,
+  tracing (ST|ET|HW|SJ), traceT, pwht (Y|N)`; `LineDataLib.FIELDS` is the single list of names, units and options.
+- `parse(key, value)` reads texts with units (null = unreadable); `Model.migrate` runs `normalize` on each pipe.
+- `effective(pipe, pieces)` = own values, completed from pieces with the same line number; `merge(pieces)` = governing values.
+- `requiredTest(data, cls)` (B31.3 §345) and `check(data, cls)` feed the panel, the rules `line.design`, `line.test`,
+  `line.heat` and the line list (`docs-gen.js`, `linePieces`).
+Tests: `linedata-lib` (unit), `linedata.spec` (browser).
+
 ## 18. Piping classes (`js/specs-lib.js`, `js/specs.js`)
 
 - `PID.SpecLib` is pure logic with no DOM: `STARTERS`, `normalizeClass`, `normalizeSettings`, `allowable(cls, T)`

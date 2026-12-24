@@ -495,13 +495,27 @@
   }
 
   /* ---------- Line list ---------- */
+  /** The pieces of a pipe's line: its run in the process data and every piece with the same line number. */
+  function linePieces(ctx, run, pipe) {
+    if (!ctx.byLineNo) {
+      ctx.byLineNo = new Map();
+      for (const p of ctx.byId.values()) {
+        const no = p.type === 'pipe' ? str(p.lineNo).trim().toUpperCase() : '';
+        if (no) ctx.byLineNo.set(no, (ctx.byLineNo.get(no) || []).concat(p));
+      }
+    }
+    const mine = str(pipe.lineNo).trim().toUpperCase();
+    // a run can go on through a valve into a line with another number: that one has its own data
+    const ofRun = (run && run.pieces ? run.pieces.map(id => ctx.byId.get(id)) : []).filter(p => p && (!mine || !str(p.lineNo).trim() || str(p.lineNo).trim().toUpperCase() === mine));
+    return Array.from(new Set([pipe].concat(ofRun, ctx.byLineNo.get(mine) || [])));
+  }
   function designOfEnds(ctx, run, pipe) {
     const ids = [];
     if (run) for (const e of [run.start, run.end]) if (e && e.comp) ids.push(e.comp.it.id);
     if (!ids.length && pipe) for (const e of [pipe.from, pipe.to]) if (e && e.item) ids.push(e.item);
     let P = null, Pt = '', T = null, Tt = '';
     // the line's own design conditions (Properties ▸ Piping class) win over the equipment at its ends
-    const own = (run && run.pieces ? run.pieces.map(id => ctx.byId.get(id)) : [pipe]).filter(Boolean);
+    const own = linePieces(ctx, run, pipe);
     for (const p of own) {
       const pr = p.props || {};
       const pn = numIn(pr.designP), tn = numIn(pr.designT);
@@ -522,10 +536,11 @@
   function genLines(ctx) {
     const columns = [
       COL('lineNo', 'Line no.', 13, { mono: true, bold: true }), COL('size', 'Size', 5, { center: true }), COL('spec', 'Spec', 5, { center: true }),
-      COL('fluid', 'Fluid', 11), COL('phase', 'Phase', 4, { center: true }), COL('from', 'From', 9, { mono: true }), COL('to', 'To', 9, { mono: true }),
+      COL('fluid', 'Fluid', 11), COL('phase', 'Phase', 5.5, { center: true }), COL('from', 'From', 9, { mono: true }), COL('to', 'To', 9, { mono: true }),
       COL('pid', 'P&ID no.', 8, { mono: true }), COL('opP', 'Oper. P (barg)', 6, { center: true }), COL('opT', 'Oper. T (°C)', 6, { center: true }),
       COL('flow', 'Flow (kg/h)', 6, { center: true }), COL('desP', 'Design P', 7, { center: true }), COL('desT', 'Design T', 7, { center: true }),
-      COL('insulation', 'Insul. / tracing', 6, { center: true }), COL('testP', 'Test P (hydro)', 6, { center: true }), COL('remarks', 'Remarks', 9),
+      COL('desMin', 'Min. design P / T', 7, { center: true }), COL('testP', 'Test P', 6, { center: true }), COL('testMedium', 'Test medium', 6.5, { center: true }),
+      COL('insulation', 'Insul.', 6, { center: true }), COL('tracing', 'Tracing', 7.5, { center: true }), COL('pwht', 'PWHT', 5.5, { center: true }), COL('remarks', 'Remarks', 9),
     ];
     const src = Array.isArray(ctx.rep.lines) ? ctx.rep.lines : [];
     const rows = [];
@@ -539,7 +554,11 @@
       const des = designOfEnds(ctx, run, pipe);
       const no = str(r.lineNo).trim();
       const phase = lf.phase === 'G' ? 'G' : lf.phase === 'L' ? 'L' : lf.phase === '2P' ? 'L/G' : '';
-      const testP = isNum(des.P) && des.P > 0 ? fmt(Math.round(des.P * 1.5 * 10) / 10, 'barg') : '';
+      const LD = PID.LineDataLib, x = LD.merge(linePieces(ctx, run, pipe));
+      const spec = str(r.spec).trim(), cls = PID.SpecLib && PID.Specs && spec ? PID.Specs.get(ctx.doc, spec) : null;
+      const need = LD.requiredTest(Object.assign({}, x, { designP: des.P, designT: des.T }), cls);
+      const testP = isNum(x.testP) ? fmt(x.testP, 'barg') : need ? `min. ${fmt(Math.ceil(need.P * 10 - 1e-6) / 10, 'barg')}` : '';
+      const name = (k, short) => (x[k] ? short || LD.BY_KEY[k].options.find(o => o[0] === x[k])[1] : '');
       const rem = [];
       if (pipe.lineType === 'utility') rem.push('Utility');
       if (r.pieces > 1) rem.push(`${r.pieces} pieces`);
@@ -548,8 +567,11 @@
         key: no && nos.get(no) === 1 ? `L:${no}` : `p:${r._id}`, ids: [r._id],
         auto: {
           lineNo: no, size: sizeText(r.size), spec: str(r.spec), fluid: str(r.fluid) || lf.fluid, phase, from: str(r.from), to: str(r.to), pid: ctx.dwg(r._id),
-          opP: isNum(lf.P) ? fmt(lf.P) : '', opT: isNum(lf.T) ? fmt(lf.T) : '', flow: isNum(lf.m) ? fmt(lf.m) : '',
-          desP: des.Pt, desT: des.Tt, insulation: str(r.insulation), testP, remarks: rem.join('; '),
+          opP: isNum(x.opP) ? fmt(x.opP) : isNum(lf.P) ? fmt(lf.P) : '', opT: isNum(x.opT) ? fmt(x.opT) : isNum(lf.T) ? fmt(lf.T) : '', flow: isNum(lf.m) ? fmt(lf.m) : '',
+          desP: des.Pt, desT: des.Tt,
+          desMin: [x.designPmin !== null ? (x.designPmin <= -1 ? 'FV' : `${fmt(x.designPmin)} barg`) : '', x.designTmin !== null ? `${fmt(x.designTmin)} °C` : ''].filter(Boolean).join(' / '),
+          testP, testMedium: name('testMedium', { H: 'Hydro', P: 'Pneu.', S: 'Service' }[x.testMedium]), insulation: [str(r.insulation) || x.insulation, x.insThk > 0 ? `${fmt(x.insThk)} mm` : ''].filter(Boolean).join(' '),
+          tracing: [name('tracing'), x.tracing && x.traceT !== null ? `${fmt(x.traceT)} °C` : ''].filter(Boolean).join(' '), pwht: name('pwht', x.pwht === 'Y' ? 'Yes' : 'No'), remarks: rem.join('; '),
         },
       });
     }

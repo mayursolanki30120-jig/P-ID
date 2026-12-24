@@ -12,7 +12,7 @@
  *                                                                          one inlet and one outlet is bridged; its connectors,
  *                                                                          gauges and PSVs go with it)
  *   {op:'rename', tag, to} | {op:'rename', lineNo, to}
- *   {op:'set', tag|lineNo, props:{...}}                                    desc, fail, setp, size, spec, fluid, insulation, lineType …
+ *   {op:'set', tag|lineNo, props:{...}}                                    desc, fail, setp, size, spec, fluid, insulation, opP, designT, testP, tracing (linedata-lib.js), lineType …
  *   {op:'insertInline', on, kind, tag?, side?, props?}                     on = line number | 'TAG side' | {from, to}
  *   {op:'bypass', around, kind='globeValve', blocks?:'auto'|true|false}    bypass line (+ block valves) around an in-line item
  *   {op:'replaceWithParallel', tag, count=2, standby=true}                 P-101 -> P-101A/B with common suction / discharge
@@ -836,6 +836,13 @@
   const COMP_TOP = { desc: 'desc', description: 'desc', service: 'desc', name: 'desc', showtag: 'showTag', showdesc: 'showDesc', labelpos: 'labelPos', color: 'color', locked: 'locked' };
   const PROP_ALIAS = { failposition: 'fail', failsafe: 'fail', fail: 'fail', setpressure: 'setp', set: 'setp', setp: 'setp', setpoint: 'setp', location: 'loc', loc: 'loc', function: 'fn', fn: 'fn', loop: 'loop' };
   const PIPE_PROPS = { size: 'size', diameter: 'size', nominalsize: 'size', dn: 'size', spec: 'spec', specification: 'spec', pipespec: 'spec', class: 'spec', material: 'spec', fluid: 'fluid', service: 'fluid', medium: 'fluid', insulation: 'insulation', insul: 'insulation' };
+  /** Line data (linedata-lib.js): 'operating pressure', 'opP', 'test medium' … -> key. */
+  const lineDataKey = k => {
+    const L = PID.LineDataLib;
+    const n = k.replace(/pressure/, 'p').replace(/temperature|temp/, 't').replace(/thickness/, 'thk').replace(/^operating|^oper(?=[pt]$)/, 'op').replace(/^(?:minimum|min)design(.)$/, 'design$1min').replace(/^insulationthk/, 'insthk')
+      .replace(/^(heat)?tracingt$/, 'tracet').replace(/^heattracing$/, 'tracing').replace(/^(vacuum|fullvacuum)$/, 'designpmin').replace(/^(heattreatment|postweldheattreatment)$/, 'pwht');
+    return L ? Object.keys(L.BY_KEY).find(x => x.toLowerCase() === n) || null : null;
+  };
   const PIPE_TOP = { linetype: 'lineType', type: 'lineType', arrow: 'arrow', color: 'color', showlabel: 'showLabel' };
   function failCode(v) {
     const s = up(v).replace(/[\s_-]+/g, '');
@@ -852,6 +859,11 @@
       for (const [k0, v] of Object.entries(props)) {
         const k = k0.replace(/[\s_-]+/g, '').toLowerCase();
         if (PIPE_PROPS[k]) { const key = PIPE_PROPS[k]; patch.props[key] = key === 'size' ? normSize(v) : up(v); parts.push(`${key} ${patch.props[key]}`); }
+        else if (lineDataKey(k)) {
+          const key = lineDataKey(k), val = PID.LineDataLib.parse(key, v);
+          if (val === null) fail(`"${v}" is not a value for ${PID.LineDataLib.LABELS[key].toLowerCase()}.`);
+          patch.props[key] = val; parts.push(`${PID.LineDataLib.LABELS[key].toLowerCase()} ${v}`);
+        }
         else if (PIPE_TOP[k]) {
           const key = PIPE_TOP[k];
           let val = v;
@@ -1905,7 +1917,7 @@
               tag: { type: 'string', description: 'remove / rename / set / replaceWithParallel / reconnect (the item to move): existing tag.' },
               lineNo: { type: 'string', description: 'remove / rename / set on a line: existing line number, e.g. "P-1003".' },
               to: { type: 'string', description: 'rename: the new tag or line number. relief: where it discharges ("FLARE", "ATMOSPHERE"). reconnect with line: the new end ("T-101 top").' },
-              props: { type: 'object', description: 'set: properties, e.g. {"size":"4\\""} or {"fluid":"CW"} for lines; {"desc":"FEED PUMP"}, {"fail":"FO"}, {"setp":"10 BARG"} for items.' },
+              props: { type: 'object', description: 'set: properties, e.g. {"size":"4\\""} or {"fluid":"CW"} for lines (also opP, opT, designP, designT, designTmin, designPmin, testP in barg / °C or with a unit; testMedium H|P|S; insulation, insThk in mm; tracing ST|ET|HW|SJ, traceT; pwht Y|N); {"desc":"FEED PUMP"}, {"fail":"FO"}, {"setp":"10 BARG"} for items.' },
               on: { anyOf: [ref, { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] }], description: 'insertInline: a line number, "TAG side" or {from, to}; a vent also on a vessel ("T-101"). relief: the vessel tag, or a line as for insertInline.' },
               kind: { type: 'string', description: 'insertInline / bypass / relief: item kind (gateValve, globeValve, ballValve, checkValve, controlValve, strainer, reducer, flowMeter, orifice, psv …) or an exact symbol id.' },
               around: { type: 'string', description: 'bypass: tag of the in-line item (usually a control valve) the bypass goes around.' },

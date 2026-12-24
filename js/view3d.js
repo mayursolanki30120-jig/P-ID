@@ -1308,7 +1308,7 @@
   }
   const isInsulated = pipe => {
     const v = String((pipe.props && pipe.props.insulation) || '').trim();
-    return !!v && !/^(n|no|none|-|0|nil)$/i.test(v);
+    return (!!v && !/^(n|no|none|-|0|nil)$/i.test(v)) || !!(pipe.props && +pipe.props.insThk > 0);
   };
 
   /** Vector helpers on plain arrays [x,y,z]. */

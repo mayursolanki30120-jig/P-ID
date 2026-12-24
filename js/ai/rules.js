@@ -1360,8 +1360,14 @@
       if (!no && !tag) return null;
       const props = {};
       const after = re => { const x = re.exec(T); return x ? clean(x[x.length - 1]) : null; };
+      // operating, design and test conditions, vacuum, tracing, heat treatment
+      const ld = no && /\b((?:operating|test|minimum design|min\.? design|design) (?:pressure|temperature|temp)|test medium|insulation thickness|(?:heat )?tracing temperature|(?:heat )?tracing|pwht|(?:postweld )?heat treatment|full vacuum)\b/i.exec(T);
+      if (ld) {
+        const v = /^full vacuum$/i.test(ld[1]) ? 'full vacuum' : after(/\b(?:to|=|as|is|at|be)\s+(.+)$/i);
+        if (v) props[ld[1].toLowerCase().replace('.', '')] = v;
+      }
       // size
-      if (/\b(size|diameter|resize|dn ?\d+|inch|inches|mm)\b|\d\s*("|'')/.test(n + ' ' + T)) {
+      if (!ld && /\b(size|diameter|resize|dn ?\d+|inch|inches|mm)\b|\d\s*("|'')/.test(n + ' ' + T)) {
         const s = /(\d+(?:\.\d+)?(?:\s+\d+\/\d+|\s*\/\s*\d+)?)\s*(?:"|''|-?\s*inch(?:es)?\b|in\b)/i.exec(T);
         const dn = /\bDN\s*(\d+)\b/i.exec(T) || /\b(\d+)\s*mm\b/i.exec(T);
         if (s) props.size = s[1].replace(/\s*\/\s*/, '/') + '"';
@@ -1380,7 +1386,7 @@
       const spec = after(/\b(?:spec|specification|pipe class|class|material)\b.*?\b(?:to|=|as)\s+(.+)$/i);
       if (spec && no) props.spec = up(spec);
       const ins = after(/\binsulation\b.*?\b(?:to|=|as)\s+(.+)$/i);
-      if (ins && no) props.insulation = up(ins);
+      if (ins && no && !ld) props.insulation = up(ins);
       const lt = after(/\bline ?type\b.*?\b(?:to|=|as)\s+(.+)$/i);
       if (lt && no) props.lineType = lt;
       const desc = tag ? after(/\b(?:description|desc|service name|service|name)\b.*?\b(?:to|=|as)\s+(.+)$/i) : null;
