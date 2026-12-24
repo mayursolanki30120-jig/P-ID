@@ -138,6 +138,7 @@
     return { x: r.cx - sw / 2, y: r.cy - sh / 2, w: sw, h: sh };
   }
   function render() {
+    PID.bus.emit('underlay:change');
     const g = layer();
     if (g) {
       g.textContent = '';

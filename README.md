@@ -107,6 +107,28 @@ Right-click anything for a context menu with the commands that apply to it.
 - **Copy and paste** (`Ctrl+C` / `Ctrl+V`) also works between projects and keeps connections inside the copied
   group. `Ctrl+D` duplicates.
 - **Locked items** (`Ctrl+L`) cannot be moved or deleted until you unlock them (`Ctrl+Shift+L`).
+- **Layers…** (View menu, `Alt+L`) opens the Layers panel. Every item is on a discipline layer by what it is: *Process*,
+  *Utility*, *Instruments* or *Annotation*; revision clouds and the trace underlay have a layer too. **Add layer** makes
+  your own layers; put items on one with **Layer** in Properties, or choose it under **New items go on**: everything new
+  goes there, also templates, stream tables and what the drawing check or an AI edit adds. For each layer:
+  - **Eye** hides it. Hidden items cannot be picked, snapped to or found with **Find**, and are left out of print, PDF,
+    SVG, PNG and DXF. New lines still keep clear of them.
+  - **Lock** stops its items being moved, reshaped or deleted, also by the drawing check, *Tidy up layout* and AI edits.
+    Their data can still be edited. Lines on a locked layer still follow equipment that you move, but they are not cut
+    for a new valve or joined after one is deleted; the app says so. New items can be drawn on a locked discipline layer,
+    but a layer of your own takes none while it is locked or hidden: they go on their discipline layer.
+  - **Printer** keeps the layer on the screen but leaves it out of print, PDF, SVG, PNG and DXF.
+  - **Colour** applies to items that have no colour of their own.
+  - The number selects the layer's items on this sheet. Deleting a layer keeps its items. A copy that you paste into
+    another project goes on the layer with the same name there, if there is one.
+  Layers apply to every sheet of the project and each change can be undone. Only the trace underlay is different: it
+  belongs to one sheet, and showing or hiding it is not an undo step. The legend and the equipment header on the sheet
+  explain what is printed, so they leave out layers that are hidden or do not print. Pictures inside the app (sheet
+  navigator, version previews, *Tidy up layout*, the assistant) show what the screen shows. Lists, the search of the
+  project navigator, calculations, the simulation, the 3D view, and DEXPI and 3D files always use all items. The
+  simulation draws nothing over hidden ones, except a trace or a *what if* that you ask for. *Check* reports layers that
+  are left out of the output. A drawing that AI makes in place of the current one replaces everything, locked items too;
+  undo brings it back.
 - **Renumber tags** (Edit menu) renumbers the selection (or the whole drawing) from left to right. It skips numbers the
   tag registry reserves or has retired.
 - **Tag registry…** (Edit menu) lists every tag of every sheet with its state (used, duplicate, reserved, retired); search
@@ -121,9 +143,10 @@ Right-click anything for a context menu with the commands that apply to it.
 
 ### Checking the drawing ("Check" tab)
 
-The **Check** tab (shield icon, the fifth tab of the right panel) checks the drawing against 37 rules: the 17 P&ID rules
-below, 6 piping-class rules (section 15), 2 tag rules (reserved or retired tag in use, tag not in the project format), 10 process-data rules (line velocity and pressure drop, missing stream data …, section 15) and 2 multi-sheet
-rules (off-page connectors linked across sheets, tags unique across sheets, section 14). Open it with the
+The **Check** tab (shield icon, the fifth tab of the right panel) checks the drawing against 38 rules: the 17 P&ID rules
+below, 6 piping-class rules (section 15), 2 tag rules (reserved or retired tag in use, tag not in the project format), 1
+layer rule (items or revision clouds left out of print and export), 10 process-data rules (line velocity and pressure
+drop, missing stream data …, section 15) and 2 multi-sheet rules (off-page connectors linked across sheets, tags unique across sheets, section 14). Open it with the
 toolbar **Check** button (its badge shows the number of errors and warnings), **Tools ▸ Check drawing** or `Alt+K`. With
 **Live check** on (the default, remembered per browser) the drawing is checked again shortly after every change, undo and load.
 
@@ -166,12 +189,13 @@ being dropped on top of what is already there:
   or other label, and move again when the drawing changes. A label you drag yourself stays where you put it.
 
 **Tools ▸ Tidy up layout…** (`Alt+Shift+T`) re-draws an existing drawing — hand-drawn, imported or simply messy — with
-the automatic layout engine. It keeps what the drawing *says*: equipment tags, descriptions, properties, colours and drawing
-scale, line numbers and line properties, in-line valves and their tags, instrument loops and their signal lines. Relief
-valves, vents, drains, motors and other items the layout engine does not know stay attached to their equipment and move
-with it; notes, texts and tables stay where they are. The dialog shows the drawing *now* and *tidied* side by side with
+the automatic layout engine. It keeps what the drawing *says*: equipment tags, descriptions, properties, colours, layers and
+drawing scale, line numbers, line properties, stream data and stream numbers, in-line valves and their tags, instrument
+loops and their signal lines. Relief valves, vents, drains, motors and other items the layout engine does not know stay
+attached to their equipment and move with it; notes, texts and tables stay where they are. The dialog shows the drawing *now* and *tidied* side by side with
 counts and a **Layout problems** figure (overlapping symbols, loose lines, items off the sheet) before → after, and an option
 to wrap long trains onto several rows. **Tidy up** applies it as **one undo step** (`Ctrl+Z` brings the old layout back).
+While an item it would move is locked, or is on a locked layer, it does not start and names the item.
 
 ## 4. Pipes and line types
 
@@ -316,11 +340,15 @@ listed with the reason and left out; the others still apply.
 | `delete E-202` · `remove line P-1004` | Deletes it; the line through a deleted in-line item or exchanger is joined again (a feed or product connector at the end of the line stays) |
 | `rename T-201 to TK-201` · `change the tag of E-201 to E-210` · `rename line P-1003 to P-2003` | New tag / line number |
 | `move the cooler after the reactor` · `move E-201 between R-201 and E-202` | Takes the item out of its line (the line is joined) and puts it into the other one |
-| `add a PSV on R-201 to flare` · `add a relief valve on T-201 venting to atmosphere, set at 3.5 barg` | PSV on a free top nozzle with a discharge flag |
+| `add a PSV on R-201 to flare` · `add a relief valve on T-201 venting to atmosphere, set at 3.5 barg` · `add a PSV on the P-101 discharge` | Relief valve on a free top nozzle of the vessel, or on a branch off the line, with a discharge flag. You are told when an edit lets another valve shut it off from the equipment it protects, unless that valve is described as `CSO`, `LO` or locked open |
 | `set line P-1003 size to 4 inch` · `make line P-1002 DN80` · `set FV-101 to fail open` · `set the description of T-101 to feed tank` | Line or item properties |
-| `add a flow meter on line P-1004` · `add a gate valve between T-101 and P-101` · `add a check valve on the P-101B discharge` | In-line item on an existing pipe (a valve for one pump of a parallel pair goes before the common header) |
+| `add a flow meter on line P-1004` · `add a gate valve between T-101 and P-101` · `add a check valve on the P-101B discharge` · `add a gate valve on both sides of FV-101` | In-line item on an existing pipe (a valve for one pump of a parallel pair goes before the common header) |
+| `connect T-101 to V-201 with a gate valve` · `add a line from V-201 to V-301` · `connect both tanks to V-301` | New line. When the two are connected already, the items go on that line |
+| `add a drain on line P-1004 and a vent on T-101` · `add a sample point between R-201 and E-202` · `add a pressure gauge on line P-1003` | Drain, vent, sample point or gauge on a short branch off the line; a vent on a vessel goes on its top. "Outlet" is the product nozzle, not that of a jacket |
 
-Several changes can go in one message (`make P-201 duty/standby and rename T-201 to TK-201`).
+Several changes can go in one message (`make P-201 duty/standby and rename T-201 to TK-201`), and several items and places in
+one sentence (`add a PSV and a drain on R-201 and V-201, set at 5 barg`). Words that the reader does not use, such as a
+size for a valve, are listed under *Not understood*; the rest is done.
 
 ### Design review ("Review my P&ID")
 
@@ -442,7 +470,7 @@ greyed. The commands you used most recently are listed first. The status bar sho
 | `Alt+Shift+H` | HAZOP worksheet | | |
 | `Alt+Shift+X` | Export DEXPI / Proteus XML | `Alt+Shift+I` | Import DEXPI / Proteus XML |
 | `Alt+Shift+D` | Export AutoCAD DXF | `Alt+Shift+K` | Back up all projects (.zip) |
-| `Alt+Shift+U` | Trace underlay on / off | | |
+| `Alt+Shift+U` | Trace underlay on / off | `Alt+L` | Layers panel |
 | `Alt+Shift+F` | Compare versions on the sheet | `Alt+Shift+W` / `Alt+Shift+P` | 3D walkthrough / plot plan |
 | `Alt+Shift+M` | Measure in 3D | `Alt+Shift+J` | 3D clash check |
 | `Alt+Shift+Q` | Insert a control template | `Alt+Shift+E` | Explain this drawing |
@@ -867,11 +895,13 @@ An AutoCAD R12 ASCII DXF of the active sheet in millimetres, 1:1 on paper (the s
 opens in AutoCAD, LibreCAD, DraftSight, BricsCAD, QCAD and most CAD viewers. One layer per item type: `PID-EQUIPMENT`,
 `PID-VALVES`, `PID-INSTRUMENTS`, `PID-FITTINGS`, `PID-CONNECTORS`, `PID-SYMBOLS`, `PID-LINES-PROCESS`,
 `PID-LINES-UTILITY`, `PID-LINES-SIGNAL`, `PID-TAGS`, `PID-LINE-NUMBERS`, `PID-SYMBOL-TEXT`, `PID-TEXT`, `PID-ANNOTATION`,
-`PID-TABLES`, `PID-SHEET`, `PID-SHEET-TEXT`. Options:
+`PID-TABLES`, `PID-REVISION`, `PID-SHEET`, `PID-SHEET-TEXT`. Each layer of your own becomes a DXF layer too: *Phase 2* is
+`PID-U-PHASE-2`. Layers that are hidden or do not print are left out, and the dialog says how many items. Options:
 
 - **Symbols as blocks** (one BLOCK per symbol, inserted with rotation and mirroring; invisible TAG / SYMBOL /
   DESCRIPTION attributes for CAD data extraction) or **exploded geometry** (plain lines, arcs and polylines).
-- Sheet frame, title block and legend on / off; process line widths as polyline widths; colour-coded layers.
+- Sheet frame, title block and legend on / off; process line widths as polyline widths; colour-coded layers (a fixed
+  colour for each `PID-*` layer, for your own layers the CAD colour nearest to theirs).
 - Line jumps, dashed signal lines (own line types per dash pattern), arrow heads and filled marks are kept; text uses
   Arial, upright and aligned as on the sheet.
 
@@ -937,7 +967,10 @@ sheet:
 
 ### Revision clouds and delta triangles
 
-- **Cloud changes…** draws revision clouds with a delta triangle (revision code) around the current changes.
+- **Cloud changes…** draws revision clouds with a delta triangle (revision code) around the current changes. Changes on
+  layers that are hidden or do not print get no cloud; the dialog says how many. Items that print now and did not in the
+  version you compare with, because their layer was switched on, get a cloud as well. The dock lists what a switched
+  layer adds to or takes from the print under *Sheet, title block and layers*.
 - **Issue revision with clouds…** (also in the compare dock) issues the next drawing revision — revision table row,
   title-block revision and a saved revision version — and clouds everything that changed since the previous revision
   (or the last saved version) in the same undo step; options: include moved items, remove clouds of earlier revisions.

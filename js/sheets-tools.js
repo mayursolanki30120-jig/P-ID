@@ -54,7 +54,7 @@
   const thumbs = new Map(); // sheet id -> {sig, svg}
   function thumbnail(sh, json, w, hgt) {
     const key = (sh.id || '_') + '|' + w + 'x' + hgt;
-    const sig = JSON.stringify([json.items, json.sheet]);
+    const sig = JSON.stringify([json.items, json.sheet, json.settings]);
     const c = thumbs.get(key);
     if (c && c.sig === sig) return c.svg;
     const svg = PID.Export && PID.Export.svgString ? safe(() => PID.Export.svgString(json, { thumbnail: true, maxWidth: w, maxHeight: hgt }), '') : '';

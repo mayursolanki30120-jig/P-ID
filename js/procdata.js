@@ -971,6 +971,23 @@
     const along = Math.max(Math.min(18, best.ls.len / 2), Math.min(best.ls.len * 0.14, best.ls.len - 18));
     return { pipe: best.p.id, t: total ? (before + along) / total : 0.5 };
   }
+  /** The flags of a drawing whose lines are about to be drawn anew (js/tidy.js), each with its stream number. */
+  function takeFlags(doc) {
+    const A = flagsOn(doc) && analyze(doc, { fresh: true });
+    return A ? flagItems(doc).map(f => ({ flag: PID.clone(f), no: (A.runByPipe.get(f.props && f.props.pipe) || {}).no })).filter(x => x.no) : [];
+  }
+  /** Put them back: a flag whose line is gone goes to the line that now has its stream number. No commit. */
+  function putFlags(doc, list) {
+    const A = analyze(doc, { fresh: true }), has = new Set(flagItems(doc).map(f => A.runByPipe.get(f.props && f.props.pipe)));
+    for (const { flag, no } of list) {
+      if (A.runByPipe.has(flag.props.pipe)) continue;
+      const run = A.runs.find(r => r.no === no && !has.has(r));
+      if (!run) continue;
+      has.add(run);
+      const s = flagSpot(run), patch = { x: 0, y: 0, props: Object.assign({}, flag.props, { pipe: s.pipe, t: +s.t.toFixed(4) }) };
+      if (doc.has(flag.id)) doc.update(flag.id, patch); else doc.add(Object.assign(flag, patch));
+    }
+  }
   /** Add flags for numbered runs without one (opts.add) and remove flags of runs without a number. No commit. */
   function syncFlags(doc, opts) {
     const A = analyze(doc, { fresh: true });
@@ -989,7 +1006,7 @@
       for (const run of A.runs) {
         if (!run.no || byRun.has(run)) continue;
         const s = flagSpot(run);
-        doc.add(PID.Model.block('streamFlag', 0, 0, { title: '', w: null, props: { pipe: s.pipe, t: +s.t.toFixed(4) } }));
+        doc.addNew(PID.Model.block('streamFlag', 0, 0, { title: '', w: null, props: { pipe: s.pipe, t: +s.t.toFixed(4) } }));
         n++;
       }
     }
@@ -1008,9 +1025,13 @@
       syncFlags(doc, { add: true });
       doc.commit('Show stream numbers');
     } else {
-      const ids = flagItems(doc).map(f => f.id);
-      if (!ids.length) return false;
-      doc.remove(ids);
+      const flags = flagItems(doc);
+      if (!flags.length) return false;
+      if (flags.some(f => PID.isLocked(f, doc))) {
+        if (PID.UI) PID.UI.toast('The stream numbers are locked. Unlock them or their layer first.', { type: 'warn', timeout: 4000 });
+        return false;
+      }
+      doc.remove(flags.map(f => f.id));
       doc.commit('Hide stream numbers');
     }
     return true;
@@ -1042,7 +1063,7 @@
       }
     }
     blk.x = spot.x; blk.y = spot.y;
-    const it = doc.add(blk);
+    const it = doc.addNew(blk);
     doc.commit('Insert stream table');
     if (PID.Editor && PID.Editor.select) safe(() => { PID.Editor.select([it.id]); PID.Editor.revealBox && PID.Editor.revealBox({ x: blk.x, y: blk.y, w: size.w, h: size.h }); });
     return it;
@@ -1499,7 +1520,7 @@
 
   PID.ProcData = {
     init, analyze, cfg, setCfg, calcFor, setStream, setComp, sizeProposals, applySizes, renumber, showFlags, flagsOn: d => flagsOn(d || appDoc()),
-    syncFlags, insertStreamTable, writeResults, streamCells, tableData, byStreamNo, kindOf, portSide, sideName, cleanProc, migrateDoc,
+    syncFlags, takeFlags, putFlags, insertStreamTable, writeResults, streamCells, tableData, byStreamNo, kindOf, portSide, sideName, cleanProc, migrateDoc,
     refreshBlocks, RULES, ROWS, ROW_ORDER, DEFAULT_ROWS, PHASE_TXT, KIND_LABEL, PRELIM, OWN_BLOCKS,
     _renderTable: renderTable, _renderFlag: renderFlag,
   };

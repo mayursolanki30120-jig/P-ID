@@ -213,7 +213,7 @@
   /** Make a pipe's point order run away from (out=true) or towards (out=false) a component end. */
   function orient(doc, pipe, compId, out) {
     const atStart = pipe.from && pipe.from.item === compId;
-    if (atStart === out) return pipe;
+    if (atStart === out || PID.isLocked(pipe, doc)) return pipe; // a locked line is not turned round
     if (PID.Pipes && PID.Pipes.reverse) PID.Pipes.reverse(pipe.id);
     return doc.get(pipe.id);
   }
@@ -302,12 +302,13 @@
   /** Insert an in-line valve on a walk step: the piece is first turned so its points run in the flow direction
    *  (out = flowing away from the near component). Returns {comp, pipe1, pipe2} | null. */
   function insertOnStep(doc, step, symbolId, out, gap) {
+    if (PID.isLocked(doc.get(step.pipe.id), doc)) return null; // not even turned round
     const pipe = orient(doc, doc.get(step.pipe.id), step.near, out);
     if (!pipe || !PID.Pipes || !PID.Pipes.insertInline) return null;
     const fromEnd = out; // after orient the near component sits at the first point (out) or the last (in)
     const r = placeOn(doc, pipe, symbolId, fromEnd, gap);
     if (!r.place) return null;
-    const comp = doc.add(PID.Model.component(symbolId, r.place.x, r.place.y));
+    const comp = doc.addNew(PID.Model.component(symbolId, r.place.x, r.place.y));
     const res = PID.Pipes.insertInline(comp.id, { pipeId: pipe.id, seg: r.place.seg, x: r.place.x, y: r.place.y });
     if (res) { oneLabel(doc, res); return { comp: doc.get(comp.id), pipe1: res.pipe1, pipe2: res.pipe2 }; }
     doc.remove([comp.id]);
@@ -326,7 +327,7 @@
     if (!pipe || !PID.Pipes || !PID.Pipes.insertInline) return null;
     const r = placeOn(doc, pipe, symbolId, fromEnd, gap);
     if (!r.place) return null;
-    const comp = doc.add(PID.Model.component(symbolId, r.place.x, r.place.y));
+    const comp = doc.addNew(PID.Model.component(symbolId, r.place.x, r.place.y));
     const res = PID.Pipes.insertInline(comp.id, { pipeId, seg: r.place.seg, x: r.place.x, y: r.place.y });
     if (res) { oneLabel(doc, res); return { comp: doc.get(comp.id), pipe1: res.pipe1, pipe2: res.pipe2 }; }
     doc.remove([comp.id]);
@@ -398,7 +399,7 @@
     const pts = PID.Route && PID.Route.ortho ? PID.Route.ortho({ x: pa.x, y: pa.y }, pa.dir, { x: pb.x, y: pb.y }, pb.dir, {
       grid: grid(doc), boxA: PID.Symbols.bboxWorld(ca, da), boxB: PID.Symbols.bboxWorld(cb, db), stub: 20,
     }) : [[pa.x, pa.y], [pb.x, pb.y]];
-    return doc.add(PID.Model.pipe(pts, lt, { from: { item: a, port: aPort }, to: { item: b, port: bPort }, arrow: 'none', showLabel: false }));
+    return doc.addNew(PID.Model.pipe(pts, lt, { from: { item: a, port: aPort }, to: { item: b, port: bPort }, arrow: 'none', showLabel: false }));
   }
 
   /** Small items that hang only on one component (relief valves, vents, gauges, bubbles on a tap): they move with it. */
@@ -408,7 +409,7 @@
       const o = p.from && p.from.item === id ? p.to : p.from;
       if (!o || o.port === 'tee') continue;
       const c = doc.get(o.item);
-      if (!c || c.type !== 'component' || c.locked || out.indexOf(c.id) >= 0) continue;
+      if (!c || c.type !== 'component' || PID.isLocked(c, doc) || out.indexOf(c.id) >= 0) continue;
       if (doc.symbolDef(c).equipment) continue;
       const onlyHere = doc.connectedPipes(c.id).every(q => { const e = q.from && q.from.item === c.id ? q.to : q.from; return !e || e.item === id; });
       if (onlyHere) out.push(c.id);
@@ -418,7 +419,7 @@
 
   function moveBy(doc, id, dx, dy) {
     const it = doc.get(id);
-    if (!it || it.locked || (!dx && !dy)) return false;
+    if (!it || PID.isLocked(it, doc) || (!dx && !dy)) return false;
     if (it.type === 'pipe') {
       if (it.from || it.to) return false;
       doc.update(id, { points: it.points.map(p => [p[0] + dx, p[1] + dy]) });
@@ -467,7 +468,7 @@
     fix(doc, issue) {
       const p = doc.get(issue.items[0]);
       const t = issue.data && issue.data.target;
-      if (!p || !t || p[issue.data.end]) return false;
+      if (!p || !t || p[issue.data.end] || PID.isLocked(p, doc)) return false;
       if (!doc.get(t.item)) return false;
       const pts = p.points.map(q => q.slice());
       const i = issue.data.end === 'from' ? 0 : pts.length - 1;
@@ -687,11 +688,11 @@
       const plan = c && reliefPlan(ctx, c);
       if (!plan) return false;
       const tip = plan.points[plan.points.length - 1];
-      const psv = doc.add(PID.Model.component('relief.psv', tip[0], tip[1]));
+      const psv = doc.addNew(PID.Model.component('relief.psv', tip[0], tip[1]));
       const pin = PID.Symbols.portsWorld(psv, doc.symbolDef(psv)).find(p => p.id === 'in');
       if (!pin) { doc.remove([psv.id]); return false; }
       doc.update(psv.id, { x: psv.x + (tip[0] - pin.x), y: psv.y + (tip[1] - pin.y) });
-      doc.add(PID.Model.pipe(plan.points, 'process', { from: plan.from, to: { item: psv.id, port: 'in' }, arrow: 'none', showLabel: false }));
+      doc.addNew(PID.Model.pipe(plan.points, 'process', { from: plan.from, to: { item: psv.id, port: 'in' }, arrow: 'none', showLabel: false }));
       return true;
     },
   });
@@ -926,12 +927,12 @@
     const onPipe = (p, pt) => p && p.points.some((q, i) => i < p.points.length - 1 && G.distToSegment(pt, q, p.points[i + 1]).d < 0.6);
     if (!onPipe(upRest, tA) || !onPipe(dnRest, tB)) return true; // block valves only
     const pts = horiz ? [tA, [tA[0], tA[1] + off], [tB[0], tB[1] + off], tB] : [tA, [tA[0] + off, tA[1]], [tB[0] + off, tB[1]], tB];
-    const byp = doc.add(PID.Model.pipe(pts, upRest.lineType, {
+    const byp = doc.addNew(PID.Model.pipe(pts, upRest.lineType, {
       from: { item: upRest.id, port: 'tee' }, to: { item: dnRest.id, port: 'tee' }, arrow: 'none', showLabel: false,
       lineNo: upRest.lineNo || '', props: PID.clone(upRest.props || {}),
     }));
     const mid = [(pts[1][0] + pts[2][0]) / 2, (pts[1][1] + pts[2][1]) / 2];
-    const glob = doc.add(PID.Model.component('valve.globe', mid[0], mid[1]));
+    const glob = doc.addNew(PID.Model.component('valve.globe', mid[0], mid[1]));
     if (!PID.Pipes.insertInline(glob.id, { pipeId: byp.id, seg: 1, x: mid[0], y: mid[1] })) doc.remove([glob.id]);
     return true;
   }
@@ -985,7 +986,7 @@
       else if (tgt.axis === 'v' && v.x) pts = [[port.x, port.y], [tgt.x, port.y]];
       else pts = PID.Route.ortho({ x: port.x, y: port.y }, port.dir, { x: tgt.x, y: tgt.y }, 'any', { grid: grid(doc), stub: 10 });
       const end = pts[pts.length - 1];
-      doc.add(PID.Model.pipe(pts, 'connection', { from: { item: it.id, port: port.id }, to: { item: tgt.pipe.id, port: 'tee' }, arrow: 'none', showLabel: false }));
+      doc.addNew(PID.Model.pipe(pts, 'connection', { from: { item: it.id, port: port.id }, to: { item: tgt.pipe.id, port: 'tee' }, arrow: 'none', showLabel: false }));
       return !!end;
     },
   });
@@ -1640,18 +1641,20 @@
 
   /* ---------- fixing ---------- */
 
+  /** A fix can be partial (e.g. a bypass drawn, but no room for the upstream block valve): the issue that is left, or null. */
+  function restOf(is, d) {
+    return safe(() => run(d).find(x => x.rule === is.rule && (x.items || [])[0] === (is.items || [])[0] && x.message !== is.message), null) || null;
+  }
   function doFix(is) {
     const d = doc();
     const n = fix([is], { doc: d });
     if (n) {
-      // a fix can be partial (e.g. a bypass drawn, but no room for the upstream block valve): say so honestly
-      let left = null;
-      try { left = run(d).find(x => x.rule === is.rule && (x.items || [])[0] === (is.items || [])[0] && x.message !== is.message); } catch (e) { left = null; }
+      const left = restOf(is, d);
       if (left) UI.toast(`Partly fixed — ${left.message}. Add the rest by hand.`, { type: 'info', timeout: 5200 });
       else UI.toast(`Fixed: ${is.message}`, { type: 'success', timeout: 3200 });
       check();
     } else {
-      UI.toast('This issue could not be fixed automatically — the drawing has changed or there is no room.', { type: 'warn', timeout: 4200 });
+      UI.toast('This issue could not be fixed automatically — there is no room, a line or item is locked, or the drawing has changed.', { type: 'warn', timeout: 4200 });
       check();
     }
   }
@@ -1661,7 +1664,9 @@
     if (!list.length) return;
     const n = fix(list, { doc: d, label: 'Check: fix all safe issues', repeatSafe: true });
     check();
-    if (n) UI.toast(`Fixed ${plural(n, 'issue', 'issues')} — one undo step (Ctrl+Z)`, { type: 'success', timeout: 3600 });
+    const left = run(d).filter(i => i.safe).length, why = 'there is no room, or a line or item is locked';
+    if (n) UI.toast(`Fixed ${plural(n, 'issue', 'issues')} — one undo step (Ctrl+Z)${left ? `. ${left} left: ${why}.` : ''}`, { type: left ? 'info' : 'success', timeout: left ? 5200 : 3600 });
+    else UI.toast(`${plural(left, 'issue', 'issues')} could not be fixed: ${why}.`, { type: 'warn', timeout: 5200 });
   }
 
   /* ---------- canvas highlight ---------- */
@@ -1715,7 +1720,11 @@
     const E = PID.Editor;
     const d = doc();
     const ids = is.items.filter(id => d && d.get(id));
-    if (!ids.length) return false;
+    if (!ids.length) {
+      const r = RULES.find(x => x.id === is.rule);
+      if (r && r.open) r.open();
+      return false;
+    }
     ui.active = is.id;
     if (ui.list) ui.list.querySelectorAll('.lint-issue').forEach(r => r.classList.toggle('active', r.dataset.id === is.id));
     if (PID.View3D && PID.View3D.isActive && PID.View3D.isActive() && PID.View3D.hide) safe(() => PID.View3D.hide());
@@ -1852,7 +1861,7 @@
 
   PID.Lint = {
     init, open, check, focus: focusIssue, last: () => ui.issues.slice(), setLive, isLive,
-    run, fix, fixAllSafe, summary, describe, isEnabled, setRule, resetRules,
+    run, fix, fixAllSafe, restOf, summary, describe, isEnabled, setRule, resetRules,
     rules: rulesInfo,
     RULES,
     _ctx: buildCtx, _walk: walk, _runs: runs, _nets: signalNets, _ui: ui,

@@ -96,6 +96,7 @@ body.pid-dragging, body.pid-dragging * { user-select: none !important; -webkit-u
 /* selection outline: accent dashed box / halo along lines */
 .sel-box { stroke: var(--ed-accent); fill: none; }
 .sel-path { stroke: var(--ed-accent); stroke-opacity: 0.24; fill: none; }
+.item.layer-hidden { display: none; }
 .sel-box.locked { stroke: var(--ed-locked); }
 .sel-path.locked { stroke: var(--ed-locked); stroke-opacity: 0.3; }
 .sel-label { stroke: var(--ed-accent); stroke-opacity: 0.6; fill: none; }

@@ -306,6 +306,7 @@ const doc = new PID.Doc(json?)        // single instance for app lifetime: PID.a
 doc.data; doc.items; doc.sheet; doc.settings
 doc.get(id); doc.has(id); doc.components(); doc.pipes(); doc.byType(t); doc.indexOf(id)
 doc.add(itemOrItems) -> item(s)       // fills defaults, assigns id, auto-tag (component w/ tagPrefix & no tag), instrument loop
+doc.addNew(itemOrItems) -> item(s)    // add() for what is new in the drawing: on the layer chosen for new items (section 20)
 doc.update(id, patch) -> item         // shallow merge; patch.props merged into props; instrument tag re-derived
 doc.updateMany([{id, patch}])
 doc.remove(ids)                       // also nulls pipe from/to that referenced removed items
@@ -313,6 +314,7 @@ doc.reorder(ids, 'front'|'back'|'forward'|'backward')
 doc.setSheet(patch)                   // deep-merges titleBlock; recomputes width/height from size/orientation
 doc.setSettings(patch)
 doc.load(json, reason='open')         // replace everything (open, undo/redo, restore); registers embedded customSymbols
+doc.mark() -> back()                  // a try inside a step: back() takes it back, what the step did before stays to commit
 doc.toJSON() -> deep clone incl. customSymbols for used custom symbols, meta.updatedAt
 doc.commit(label) -> bool             // emits 'commit' {label} only if items/sheet/settings differ from the last commit/load
 doc.dirty                             // true if changes since last commit
@@ -339,7 +341,7 @@ attach(layerG, doc)   // full render + keeps in sync by listening to doc 'change
 elementFor(id) -> SVGGElement ; bbox(id) -> world bbox via getBBox()
 computeJumps(doc) -> Map pipeId -> [{seg, x, y}]  // horizontal segments hop over vertical segments of other pipes
                                                   // (+ map.crossings: Map pipeId -> [{seg,x,y}] all crossings, §13)
-renderStatic(doc, targetG, {jumps:true})          // used by export: renders all items without attach/listeners
+renderStatic(doc, targetG, {jumps:true})          // used by export: renders all items without attach/listeners (output / screen: §20)
 ```
 Text: `font-family: Arial, Helvetica, sans-serif`. Colors: item.color || '#000'. Paper white. Set `color` on group; primitives use currentColor.
 
@@ -380,9 +382,9 @@ PID.Route.ortho(a, aDir, b, bDir, opts) -> points   // orthogonal route incl. 20
 PID.Pipes.drawHandles(layerG, pipe)                  // overlay handles with data-handle="v:<i>" | "s:<i>" | "end:0" | "end:1"
 PID.Pipes.beginHandleDrag(pipeId, handle, ctx) -> {cursor, move(ctx), end(ctx), cancel()}   // end() commits
 PID.Pipes.followComponents(ids, {exclude|skip}?)     // update connected pipe endpoints after component move/rotate (no commit)
-PID.Pipes.findInlineTarget(componentLike) -> {pipeId, seg, x, y, horizontal} | null
+PID.Pipes.findInlineTarget(componentLike, {locked}?) -> {pipeId, seg, x, y, horizontal} | null   // never a locked line; {locked: true}: only those
 PID.Pipes.insertInline(componentId, target) -> {pipe1, pipe2} | false   // split pipe into two connected to in/out ports (no commit)
-PID.Pipes.beforeDelete(ids) -> removedPipeIds        // heal: join pipes around deleted inline components (if settings.healOnDelete)
+PID.Pipes.beforeDelete(ids, {quiet}?) -> removedPipeIds   // heal: join pipes around deleted inline components (if settings.healOnDelete); not locked ones
 PID.Pipes.reverse(id), reroute(id), straighten(id) -> bool (no commit);  onDblClick(pipeId, ctx) -> bool (add/remove bend)
 PID.Pipes.lineType (get/set), getLineType(), setLineType(type)   // emits 'linetype:change' only on a real change
 ```
@@ -471,7 +473,8 @@ this list is correct.
 * `doc.commit(label)` returns false and emits nothing when the net state equals the last commit/load (move + move back).
 * `doc.toJSON()` stamps `meta.updatedAt = now` on every call — compare `items`/`sheet`/`settings`, never whole snapshots.
 * `doc.load(json, reason)` registers embedded custom symbols missing from the library (`library:change` per symbol), then
-  emits 'change' {kind:'reset', reason} (+ bus 'doc:change', 'doc:loaded'). `dirty` is false afterwards.
+  emits 'change' {kind:'reset', reason} (+ bus 'doc:change', 'doc:loaded'). `dirty` is false afterwards. Inside a step
+  that goes on, take a failed try back with `doc.mark()`: after `load` the commit no longer sees what the step did before.
 * Extra: `doc.itemBounds(itemOrId)`, `doc.rev` (mutation counter), `doc.bounds()` is null for an empty drawing,
   `PID.Model.textBox(textItem)`, `PID.Model.componentLabel(item, def)`, `PID.Model.instrumentTag(fn, loop)`, `PID.Model.itemBBox(item, doc)`.
 * Defaults: new sheets have `revisions: []` and today's date. `Model.pipe()` arrow: 'end' for process line types, 'none' for
@@ -562,7 +565,7 @@ setLocked, setLineType, renumberTags, openFind, closeFind, insertText, insertBlo
   title block, revision table, legend and equipment header).
 * Inline text editor: Enter commits single-line fields; text items and notes are multi-line — Ctrl+Enter or a click outside
   commits, Enter adds a line, Esc cancels (the status bar says so).
-* Clipboard: localStorage 'pid.clipboard' (format 'pid-clipboard' v1, includes custom symbol defs). HTML5 drops accept
+* Clipboard: localStorage 'pid.clipboard' (format 'pid-clipboard' v1, includes custom symbol defs and the names of the layers). HTML5 drops accept
   'application/x-pid-symbol' or text/plain 'pid-symbol:<id>'.
 
 **Pipes** (`PID.Pipes`, `PID.Route`): tee connections are stored as `{item: <pipeId>, port: 'tee'}` (model.js keeps only
@@ -655,7 +658,8 @@ text ──► PID.AIClaude.request (Claude) ┘                    └► PID.A
                   transmitter?: false, signal?: <signal lineType> }],
   offPage?: [{ text: 'COOLING WATER', ref: 'FROM UTILITIES', dir: 'in'|'out', to|from: <ref>,
                place?: 'edge'|'local', lineType?, inline? }],
-  edits?: [{ on: 'P-101', side: 'out'|'in', inline: [...] }],      // put items onto an existing pipe run (append mode)
+  edits?: [{ on: 'P-101', side: 'out'|'in', inline: [...] }        // put items onto an existing pipe run (append mode)
+         | { pipes: [ids], inline: [...] }],                       //   or onto the first of these pipes that has room
   notes?: [string] }
 ```
 * Port aliases on `{ref, port}`: real port names or `top, bottom, overhead, shell, tube, jacket, reflux, feed, suction,
@@ -692,8 +696,9 @@ still turns out to describe a new sheet it is parsed again as if the sheet were 
 the open drawing. Untagged equipment is numbered after its tagged neighbour (`T-301 feeds two pumps` → P-301A/B).
 `P-201 with a standby` / `two pumps in parallel` after a chain / `make P-202 duty/standby` turn the named pump into a group
 (`Parser.finish()` → `makeGroup`). With a tagged drawing open, `parse()` first tries `parseEdit()` (§15.7, `mode: 'edit'`);
-an append result that only puts valves on the side of a pump in a parallel group (`AIEdit._helpers.inParallelGroup`) is
-returned as `insertInline` ops (`mode: 'edit'`) so the valve lands before the common header.
+valves that an append result puts on the side of a pump in a parallel group (`AIEdit._helpers.inParallelGroup`) become
+`insertInline` ops (`parallelPumpOps`, `mode: 'edit'`) so that they land before the common header; what else the text adds
+follows as `{op:'add', topology}`.
 
 ### 15.4 `PID.AIClaude` (js/ai/claude.js)
 
@@ -753,12 +758,18 @@ Load order: `… js/ai/claude.js, js/ai/edit.js, js/ai/review.js, js/chat.js …
 {op:'set', tag|lineNo, props}               desc, fail (FO/FC/FL), setp, size (normalised 4" / DN100), spec, fluid, insulation, lineType …
 {op:'insertInline', on, kind, tag?, props?} on = line number | 'TAG side' ('P-101 discharge') | {from, to}; a valve on the
                                             side of a pump in a parallel group goes before the common header tee
-                                            (`headerStep`), or the op fails with "no room … before it joins the header"
+                                            (`headerStep`), or the op fails with "no room … before it joins the header".
+                                            A drain, vent, gauge, sample point or relief valve (AutoDraw `goesOnBranch`)
+                                            goes on a short branch off a horizontal piece (`placeBranchItems`); a vent on
+                                            a vessel goes on its top. 'T-101 bottom' = its line at that nozzle; the line to a
+                                            relief valve is never 'the outlet' (`sideLines`), and process nozzles come
+                                            before those of a jacket (`AutoDraw._nozzleRank`)
 {op:'bypass', around, kind='globeValve', blocks?}            block valves added automatically for control valves
 {op:'replaceWithParallel', tag, count=2, standby=true}        P-101 -> P-101A/B, common headers (tee up to 84 units out on
                                             the first straight run), the pump's valves repeated on each new branch
 {op:'reconnect', tag, after|before|between:[a,b]} | {op:'reconnect', line, end, to}
-{op:'relief', on, kind='psv', to?:'FLARE'|'ATMOSPHERE'|text, tag?, set?}   uses the Lint vessel.relief placement + a flag
+{op:'relief', on, kind='psv', to?:'FLARE'|'ATMOSPHERE'|text, tag?, set?}   any `relief.*` symbol; on a vessel with the
+                                            Lint vessel.relief placement, or on a line (`on` as for insertInline); + a flag
 {op:'checkFix', rule, items}                PID.Lint fix (pump.checkValve / cv.bypass / vessel.relief fall back to the ops above)
 ```
 Aliases: delete, move, insert, parallel, psv, update, lintFix. API: `validate(ops,{doc})`, `preview(ops)` (dry run on the open
@@ -769,12 +780,19 @@ skipped, an op that throws midway is replayed without), `highlight(previewResult
 line runs `P-1002: P-201.out -> FV-201 (control valve FC) -> E-201.tubeIn`, instrument loops, other items; no geometry),
 `toolSchema()`, `describeOp(op)`. New overlaps caused by an op are reported as warnings (Lint `equip.overlap`).
 Geometry ops use `PID.Pipes` and therefore need `doc === PID.app.doc`.
+Relief valves: `reliefWays(doc)` lists for each one the equipment it is there for and the first valve in between that can be
+shut (`canShut`: not one described as CSO / LO / locked open). `runOps` compares the lists before and after every op, whatever
+the op is, and warns (`shutOff`) about each way that a valve closed. Every new tag of a request is taken once (`validate`).
 
 Claude: tool `edit_drawing` ({summary, ops}) next to `draw_pid` and `ask_user`; `request()` returns `{type:'edit', ops, summary}`;
 ops that fail `AIEdit.validate` get one repair round. Every request now sends `AIClaude.docContext(doc)` (= `summarize`).
 Offline: `PID.AIRules.parseEdit(text,{doc})` (also called first by `parse()` when a tagged drawing is open) returns
 `{mode:'edit', ops, understood, unrecognised, missing?}` for delete / rename / bypass / parallel / move / relief / set /
-insert-on-line / insert-between phrasings; other clauses of the same message become one `{op:'add', topology}`.
+connect / insert-on-line / insert-between phrasings; other clauses of the same message become one `{op:'add', topology}`.
+Sentences that add something are read by `EditParser.additions`: items × places, with what belongs to each (set pressure,
+destination, tag, size). Every word is used or returned in `unrecognised`; a place that names nothing goes to `missing`;
+an item for the general reader comes back as a sentence of its own. `EditParser.connect` gives `{op:'connect'}`, or the items
+on `{from, to}` when a line is drawn already (`AIEdit._helpers.isConnected`).
 Chat: message `kind:'edit'` `{edit:{ops, status:'pending'|'applied'|'discarded'|'failed', label, appliedAt, result}}`; the card
 previews lazily (newest 6 cards; again after each `doc:commit`), auto-highlights a fresh card, Apply / Show / Discard, undo
 state from `History.entries()`.
@@ -797,7 +815,7 @@ an edit card. app.js `MODULES` gains `['Design review', 'AIReview']` after the L
 ### 15.9 `PID.Lint` (js/lint.js, css/lint.css) — drawing check
 
 Data-driven rule checker. A rule is `{id, title, description, severity: 'error'|'warning'|'info', safe?, check(ctx, add),
-fix?(doc, issue)}`; `check` reads a context built once per run (`buildCtx`: components with world ports, pipe attachments
+fix?(doc, issue), open?()}` (`open`: where a click on an issue without items leads); `check` reads a context built once per run (`buildCtx`: components with world ports, pipe attachments
 per port, tees per host pipe, free pipe ends, sheet layout) and `fix` edits the doc **without committing**. Rules (17):
 ```
 error    pipe.dangling* port.unconnected tag.duplicate* line.mismatch*
@@ -815,7 +833,7 @@ info     cv.bypass                                                   (* = safe: 
 API: `run(doc?, {rules?, all?}) → issues` (pure; `doc` defaults to `PID.app.doc`), issue = `{id, rule, ruleTitle, severity,
 message, items, fixable, safe, fixLabel, autoFix() → bool}` (`autoFix` = one commit `'Check: <fixLabel> (<tag>)'`),
 `fix(issues, {doc, label}) → n` (one commit), `fixAllSafe(doc?) → n` (one commit `'Check: fix all safe issues'`, up to 3
-extra passes), `summary(issues) → {error, warning, info, total, safe, fixable}`, `describe(doc?, max?)` (short text for the
+extra passes), `restOf(issue, doc) → issue | null` (what a partial fix left), `summary(issues) → {error, warning, info, total, safe, fixable}`, `describe(doc?, max?)` (short text for the
 chat / review), `rules()`, `setRule(id, on, {doc})`, `isEnabled(id, doc)`, `resetRules()`, `init()`, `open({focus, check})`,
 `check()`, `focus(issueOrId)`, `last()` (issues of the last UI run), `setLive(bool)`, `isLive()`.
 Storage: `doc.settings.lint = {rules: {ruleId: bool}}` (only rules that differ from their default; saved with the drawing,
@@ -842,7 +860,7 @@ own behaviour in place. Nothing in these modules commits except `Tidy.apply` (on
   `planBypass` / `bypassAround` (bypass routed round a bend; `teeSpots` relaxes its margins on short pieces),
   `bypassFeasible`, `blockAndBypass`, `bypassByEdit(doc, cvId)` (runs `AIEdit._helpers.ops.bypass` without commit,
   restores on failure; Lint `cv.bypass` fallback), `settle(doc, newIds, {drivers})` (new small items off other symbols).
-* `PID.LabelLayout.compute(doc, jumps)` — positions of automatic line-number labels (`labelPos` null) for render.js;
+* `PID.LabelLayout.compute(doc, jumps, {skip})` — positions of automatic line-number labels (`labelPos` null) for render.js;
   `doc.settings.autoLabels === false` turns it off.
 * `PID.AutoDrawPlus` — AutoDraw hooks: `orderInline` (check valve first at a pump discharge), `parallelHeaders` /
   `assignHeaders` / `measureOn` (control valve and flow loop of parallel pumps on the common header), `wrapBands(plan)`
@@ -851,7 +869,7 @@ own behaviour in place. Nothing in these modules commits except `Tidy.apply` (on
   them with tighter margins instead of dropping them.
 * `PID.Tidy` — `extract(doc)` (drawing → §15.1 topology + id/tag maps; drivers without process nozzles, PSVs / vents /
   drains on nozzles stay as "kept" items that move with their host), `plan(doc, {wrap})` (AutoDraw layout mapped back onto
-  the old ids so tags, props, colours and kept pipes survive; `stats`, `warnings`, lost-tag guard), `apply(plan)` (kept pipe
+  the old ids so tags, props, colours and kept pipes survive; `keepData`: line data that AutoDraw does not know; `stats`, `warnings`, lost-tag guard), `apply(plan)` (kept pipe
   ends restored, a nozzle shared with a new line becomes a tee, temporary line numbers cleared or inherited from the header,
   `settle`, missing CV signal lines redrawn; one commit), `afterJSON(doc, plan)`, `score(docOrJson)` (layout problems:
   Lint `equip.overlap`, `pipe.dangling`, `sheet.bounds`, `port.unconnected`, `line.mismatch`), `open()` (preview modal,
@@ -913,8 +931,8 @@ Load order: `… js/sheets.js, js/procdata-lib.js, js/procdata.js, js/procdata-u
   `setComp(id, patch)`, `applySizes(list)`, `renumber(opts)`, `showFlags(on)`, `insertStreamTable()`, `writeResults(ids?)`,
   `setCfg(patch)`. Storage: `pipe.props.proc` (same object on every piece of a run), `component.props.proc`,
   `doc.settings.procdata = {units, sch, mat, lenSuction, lenDischarge, lenLine}`; blocks `streamTable`
-  (`props: {rows, streams, cols}`) and `streamFlag` (`props: {pipe, t}`, `x/y` = offset from the anchor on the line),
-  drawn by wrapping `PID.Sheet.renderBlock` and refreshed in place on `doc:change`. Migration via
+  (`props: {rows, streams, cols}`) and `streamFlag` (`props: {pipe, t}`, `x/y` = offset from the anchor on the line;
+  `takeFlags` / `putFlags` move them to a line that Tidy draws anew), drawn by wrapping `PID.Sheet.renderBlock` and refreshed in place on `doc:change`. Migration via
   `PID.Model.migrateHooks` (cleans `props.proc`). Check rules `proc.*` are pushed into `PID.Lint.RULES` (line size fix),
   `PID.AIReview.LINT_INFO` gets their texts, `PID.Export.REPORTS` gets `'streams'` (Stream Table CSV).
 * `PID.ProcUI`: tab `data-tab="calc"` / `#calc-panel` (app.js `TABS.calc`), `open()`, dialogs `sizeAllDialog`,
@@ -980,7 +998,7 @@ doc JSON.
 ### 15.16 Insight tools — `PID.Diff` (js/diff.js, css/diff.css) and `PID.Walk3D` (js/walk3d.js, css/walk3d.css)
 
 * `PID.Diff`: `start({base, target})` (sides: `{kind:'current'|'version'|'revision'|'file', id}`), `stop()`, `step(±1)` /
-  `next` / `prev`, `isActive()`, `result()` → `{added, removed, changed, moved, total}`, `compute(a, b)` (pure),
+  `next` / `prev`, `isActive()`, `result()` → `{changes, sheet, print, counts, A, B, same}`, `compute(a, b)` (pure),
   `issueRevision()` (passes `values.sheetPatch: {revClouds}` to `PID.History.issueRevision`, so clouds + revision are one
   undo step), `placeClouds` / `clearClouds` / `toggleClouds`, `menuItems(cmd)` (File ▸ Compare & revision clouds).
   Editor tool `'diff'`; entering it ends the simulation tool (and vice versa). Commands `diff.*` (`Alt+Shift+F`).
@@ -1008,16 +1026,16 @@ carry `attach`, `vision`, `explain` (ignored by older code).
 CSS: `base, editor, pipes, palette, properties, history, designer, app, view3d, chat, lint, quality, sim, sheets,
 procdata, docs, exchange, aiplus, diff, walk3d, integ`.
 
-JS: `boot-theme` (in `<head>`), `core, model, render, symbols/*, sheet, store, history, projects, editor, pipes, palette, properties, designer,
+JS: `boot-theme` (in `<head>`), `core, tags-lib, layers-lib, model, render, symbols/*, sheet, store, history, projects, editor, pipes, palette, properties, designer,
 export, sample, vendor/three.min, view3d, ai/autodraw, ai/rules, ai/claude, ai/edit, ai/review, chat, lint, quality,
-tidy, sim-model, sim, sheets, procdata-lib, procdata, procdata-ui, sheets-tools, docs-gen, docs-xlsx, docs,
-exchange-dexpi, exchange-dxf, exchange-3d, exchange-underlay, exchange, diff, walk3d, filelink, health, pwa, ai/templates,
+tidy, sim-model, sim, sheets, procdata-lib, procdata, procdata-ui, specs-lib, specs, tags, layers, sheets-tools, docs-gen,
+docs-xlsx, docs, exchange-dexpi, exchange-dxf, exchange-3d, exchange-underlay, exchange, diff, walk3d, filelink, health, pwa, ai/templates,
 ai/explain, ai/vision, ai/voice, command-palette, app, boot-watchdog`. index.html has no inline scripts (the
 Content-Security-Policy meta allows scripts only from the app's own files); every new script must also be added to
 `PRECACHE` in `sw.js` (tests/unit/pwa.test.mjs fails otherwise).
 
 `app.js MODULES` init order: Editor, Pipes, History, Projects, Palette, Properties, Designer, Export, View3D, Chat, Lint,
-AIReview, Sim, Sheets, ProcData, Docs, Exchange, Diff, Walk3D, AIPlus, FileLink, Health. A module that fails to initialise is reported in
+AIReview, Sim, Sheets, ProcData, Tags, Layers, Specs, Docs, Exchange, Diff, Walk3D, AIPlus, FileLink, Health. A module that fails to initialise is reported in
 a toast and listed in `PID.App.failures`; a missing one in `PID.App.missing`; the rest of the app keeps working.
 
 ### 16.2 Menus, toolbar, right panel
@@ -1042,6 +1060,7 @@ only while active. Modules that register late check that a shortcut is free firs
 |---|---|---|
 | `Alt+Shift+T` | `tools.tidy` | tidy.js |
 | `Alt+M` | `view.simulate` | sim.js |
+| `Alt+L` | `view.layers` | layers.js |
 | `Alt+Shift+N`, `Alt+PgUp/PgDn`, `Alt+J`, `Ctrl+Shift+F` | `sheets.add/prev/next/jump/navigator` | sheets.js |
 | `Alt+Shift+C/Z/V` | `proc.panel/sizeAll/overlay` | procdata-ui.js |
 | `Alt+Shift+O/Y/L/H` | `docs.open/instruments/lines/hazop` | docs.js |
@@ -1145,3 +1164,49 @@ On `file://` it does nothing.
 - `Doc.commit()` emits `doc:precommit` on the bus while the document is dirty. `PID.Tags` uses it to add the tags of
   deleted items to `retired`, so the deletion and the list change are one undo step.
 - Check rules: `tag.blocked`, `tag.format`. Tests: `tests/unit/tags-lib.test.mjs`, `tests/e2e/tags.spec.mjs`.
+
+## 20. Layers (`js/layers-lib.js`, `js/layers.js`)
+
+- `PID.LayerLib` (pure; loaded before model.js). Rules: `doc.settings.layers = {v: 1, auto: {<id>: {visible, locked, print,
+  color}}, list: [{id, name, …same}]}`. `item.layer` (absent = automatic) names a layer; an unknown id falls back to the
+  discipline layer from `autoLayer(item, doc)`, so deleting a layer never touches items, on any sheet.
+- `states(doc)` → `Map id → layer state`, or null while all layers are in their default state (no cost then). The map is
+  kept until `doc.rev`, the rules or the symbol library change: read it, never change it. `isHidden`, `layerLocked` and
+  `isPrinted` use it. `library:change` counts because a custom symbol of another category moves its items to another
+  discipline layer; the renderer, the selection and the panel follow at once.
+- Drawing: render.js uses it for colour, the class `layer-hidden`, line jumps and line-number places (`computeLabels`
+  option `skip`). `Render.renderStatic(…, {output: true})` leaves out what does not print, with the numbers where they are
+  on the screen; `{screen: true}` leaves out only what is hidden. Every drawing that leaves the app is `output` (DXF,
+  `Export.buildSVG`); every picture inside the app is `screen` (Compare, and `buildSVG` with `thumbnail` or `screen`).
+  DEXPI and 3D files do not look at layers; their dialogs say so when one is hidden or does not print.
+  `visibleBounds(doc)` and `printedBounds(doc)` measure what is shown and what is printed. The legend and the equipment
+  header (sheet.js `printedItems`) list only printed items. What draws over items skips hidden ones: hover outline,
+  hydraulic overlay, simulation (but not a trace or a what-if, which the user asked for).
+- Revisions: `Diff.compute` does not count a switched layer as a change of its items. `result.print` = `{on, off}` holds the
+  items that only one of the two versions prints; the dock and the dialogs name them. Clouds go around changes that print
+  and around `print.on` (`cloudable`). `cloudsLeftOut(doc)`: clouds whose own layer keeps them off the paper; said by the
+  dialogs, by the DXF export and by Check.
+- **`PID.isLocked(item, doc)`** is the test for "may this be moved, reshaped or deleted?" (own lock or layer lock). A
+  layer lock does not hold items added since the last commit (`doc.fresh`): a command must be able to route, cut and move
+  what it draws. Code that keeps connected lines attached (`followComponents`, `syncTees`) tests only `item.locked`, so
+  lines on a locked layer follow. Every other path that changes geometry must test it: Properties disables its fields
+  (`unlockedOnly`), `Tidy.plan` refuses, a check fix returns false, AutoDraw does not cut the line. AI edits have a net
+  under all operations: `runOps` compares the locked items before and after each one (`lockedItems`) and takes it back when
+  one was changed. AutoDraw in the mode `replace` is the exception: it replaces the whole drawing.
+- Items that replace others keep their layer: a line that is cut (pipes.js, AI `reconnect`, AutoDraw) and Tidy (`keepLooks`).
+- A gesture that is cancelled puts back the branches of the lines it changed as well: `Pipes.withBranches(doc, ids)`, in the
+  editor `plan.branches` (not in `plan.affected`, whose items are no targets for magnets and alignment).
+- editor.js drops hidden items in `setSelection`, `snap`, magnets, the marquee, zoom to fit and find; pipes.js in its own
+  snapping. **What is new in the drawing is added with `doc.addNew`** (it calls `LayerLib.onActive`), by tools, templates,
+  check fixes and AI edits alike; plain `doc.add` is for copies, for pieces of a line that is cut and for whole drawings.
+  AutoDraw does the same in the mode `append` (end of `realize`). A layer that is hidden or locked takes no new items
+  (`takesNew`), and a copy of its items goes to the automatic layer. The clipboard carries the names of the layers, because
+  another project has other ids.
+- DXF: discipline layers keep the finer `PID-*` layers, user layers are `PID-U-<NAME>` (`dxfNames`), clouds `PID-REVISION`.
+- `PID.Layers` is the panel (`view.layers`), the command `view.showAllLayers` and the Check rule `layer.output`. Its controls
+  are made once and updated in place, so a click or a name being typed is never lost. The panel belongs to the drawing: it
+  leaves the 3D view, and it is not offered while the simulation or Compare has its own panel in that place. It says once per action when new items
+  land on a hidden or locked layer, and when a jump leads to a hidden item (`tellHidden`, called by `Editor.select`). The
+  underlay row drives `PID.Underlay`, which emits `underlay:change`.
+- Tests: `tests/unit/layers-lib.test.mjs`, `tests/e2e/layers.spec.mjs` (panel, pictures, output), `layers-edit.spec.mjs`
+  (locks, hidden items while editing).

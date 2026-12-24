@@ -43,12 +43,25 @@
     { key: 'text', name: 'PID-TEXT', color: 7, desc: 'Free text' },
     { key: 'annotation', name: 'PID-ANNOTATION', color: 8, desc: 'Annotation shapes' },
     { key: 'tables', name: 'PID-TABLES', color: 8, desc: 'Notes and equipment tables' },
+    { key: 'revision', name: 'PID-REVISION', color: 1, desc: 'Revision clouds and triangles' },
     { key: 'sheet', name: 'PID-SHEET', color: 8, desc: 'Frame, zones, title block, legend' },
     { key: 'sheettext', name: 'PID-SHEET-TEXT', color: 7, desc: 'Sheet text' },
   ];
-  const LAYER_BY_KEY = Object.fromEntries(LAYERS.map(l => [l.key, l]));
   /** Approximate RGB of the AutoCAD colour indices used (for the dialog's layer chips). */
   const ACI_RGB = { 1: '#ff0000', 2: '#e6c700', 3: '#00b000', 4: '#00b8c8', 5: '#2050ff', 6: '#d000d0', 7: 'currentColor', 8: '#808080', 9: '#c0c0c0', 30: '#ff7f00', 140: '#0095e0', 200: '#8a2be2' };
+  /** AutoCAD colour number closest to a #rrggbb colour (7 = black / white for none). */
+  function nearestAci(color) {
+    if (!color) return 7;
+    const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+    const a = rgb(color);
+    let best = 7, bd = Math.hypot(...a);
+    for (const k in ACI_RGB) {
+      if (ACI_RGB[k][0] !== '#') continue;
+      const b = rgb(ACI_RGB[k]), d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+      if (d < bd) { bd = d; best = +k; }
+    }
+    return best;
+  }
 
   const CATEGORY_LAYER = {
     'Valves': 'valves', 'Actuated Valves': 'valves', 'Relief & Regulators': 'valves',
@@ -545,6 +558,14 @@
     const sh = d.sheet;
     const W = sh.width, H = sh.height;
     const warnings = [];
+    // the project's own layers (js/layers-lib.js) become DXF layers of the same name
+    const LL = PID.LayerLib, rules = LL.rules(d), userNames = LL.dxfNames(rules);
+    const userLayers = rules.list.map(l => ({ key: `u:${l.id}`, name: userNames.get(l.id), color: nearestAci(l.color), locked: l.locked, desc: `Project layer “${l.name}”` }));
+    const layerTable = LAYERS.concat(userLayers);
+    const layerByKey = Object.fromEntries(layerTable.map(l => [l.key, l]));
+    const left = LL.leftOut(d);
+    if (left) warnings.push(`${left} item(s) on layers that are hidden or do not print were left out.`);
+    if (opts.sheet !== false && LL.cloudsLeftOut(d)) warnings.push('The revision clouds were left out: their layer is hidden or does not print.');
 
     const svg = document.createElementNS(PID.svgNS, 'svg');
     svg.setAttribute('width', String(W));
@@ -577,7 +598,7 @@
       if (opts.sheet !== false && PID.Sheet && typeof PID.Sheet.render === 'function') {
         try { PID.Sheet.render(d, gs, { shadow: false, export: true, paper: false }); } catch (e) { warnings.push('The sheet frame could not be rendered.'); gs.textContent = ''; }
       }
-      PID.Render.renderStatic(d, gi, { jumps: true });
+      PID.Render.renderStatic(d, gi, { jumps: true, output: true });
       svg.querySelectorAll('.hit, .handle, .selection-box, .paper, .sheet-paper, [data-role="paper"]').forEach(n => n.remove());
 
       const rootInv = invert(mat(svg.getScreenCTM()));
@@ -586,6 +607,10 @@
       const itemInfo = id => {
         const it = d.get(id);
         if (!it) return null;
+        if (it.layer && userNames.has(it.layer)) {
+          const k = `u:${it.layer}`;
+          return { item: it, def: it.type === 'component' ? d.symbolDef(it) : undefined, layer: k, textLayer: k, own: true };
+        }
         if (it.type === 'component') {
           const def = d.symbolDef(it);
           const key = componentLayer(def);
@@ -603,8 +628,9 @@
         if (node.localName === 'g' && cl.contains('item') && node.dataset && node.dataset.id) {
           return itemInfo(node.dataset.id) || info;
         }
+        if (cl.contains('rev-clouds')) return { layer: 'revision', textLayer: 'revision' };
         if (info && info.item) {
-          if (node.localName === 'text' && cl.contains('label')) {
+          if (node.localName === 'text' && cl.contains('label') && !info.own) {
             return Object.assign({}, info, { layer: info.item.type === 'pipe' ? 'lineno' : info.item.type === 'component' ? 'tags' : info.textLayer, textLayer: info.item.type === 'pipe' ? 'lineno' : info.item.type === 'component' ? 'tags' : info.textLayer });
           }
           if (cl.contains('line') && info.item.type === 'pipe') return Object.assign({}, info, { role: 'pipeline' });
@@ -613,7 +639,7 @@
       };
       const sink = e => {
         const key = e.layer || 'symbols';
-        e.layer = (LAYER_BY_KEY[key] || LAYER_BY_KEY.symbols).name;
+        e.layer = (layerByKey[key] || layerByKey.symbols).name;
         used.set(key, (used.get(key) || 0) + 1);
         entities.push(e);
       };
@@ -667,7 +693,7 @@
         const layerKey = info.layer;
         used.set(layerKey, (used.get(layerKey) || 0) + 1);
         inserts.push({
-          name, layer: LAYER_BY_KEY[layerKey].name, p: toWorldOut(M[4], M[5]), sx, sy, rot: rot * 180 / Math.PI,
+          name, layer: layerByKey[layerKey].name, p: toWorldOut(M[4], M[5]), sx, sy, rot: rot * 180 / Math.PI,
           attrs: opts.attributes ? [['TAG', info.item.tag || ''], ['SYMBOL', info.item.symbol || ''], ['DESCRIPTION', info.item.desc || (info.def && info.def.name) || '']] : null,
         });
       }
@@ -714,10 +740,10 @@
     });
     o.g(0, 'ENDTAB');
     // LAYER
-    const layerList = LAYERS.filter(l => used.has(l.key));
+    const layerList = layerTable.filter(l => used.has(l.key));
     o.g(0, 'TABLE').g(2, 'LAYER').g(70, 1 + layerList.length);
     o.g(0, 'LAYER').g(2, '0').g(70, 0).g(62, 7).g(6, 'CONTINUOUS');
-    for (const l of layerList) o.g(0, 'LAYER').g(2, l.name).g(70, 0).g(62, opts.colors ? l.color : 7).g(6, 'CONTINUOUS');
+    for (const l of layerList) o.g(0, 'LAYER').g(2, l.name).g(70, l.locked ? 4 : 0).g(62, opts.colors ? l.color : 7).g(6, 'CONTINUOUS');
     o.g(0, 'ENDTAB');
     // STYLE
     o.g(0, 'TABLE').g(2, 'STYLE').g(70, 3);

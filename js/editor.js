@@ -275,7 +275,7 @@
     st.needFit = false;
     const sh = st.doc.sheet;
     let box = { x: 0, y: 0, w: +sh.width || 1587, h: +sh.height || 1123 };
-    const b = safe(() => st.doc.bounds({ label: false }), null);
+    const b = safe(() => PID.LayerLib.visibleBounds(st.doc, { label: false }), null);
     if (b) box = G.unionBox(box, b);
     fitBox(box);
     st.fitSig = viewSig(); // the view stays 'fitted' until the user zooms or pans (see onResize)
@@ -385,7 +385,9 @@
     if (!st.doc) return [];
     return st.selection.map(id => st.doc.get(id)).filter(Boolean);
   }
-  function movableSelection() { return selectedItems().filter(it => !it.locked); }
+  /** On a hidden layer (js/layers-lib.js): not drawn, so it cannot be picked, snapped to or found. */
+  const isHidden = it => PID.LayerLib.isHidden(it, st.doc);
+  function movableSelection() { return selectedItems().filter(it => !PID.isLocked(it, st.doc)); }
 
   /** select(ids, {add, toggle}) — replaces the selection unless add/toggle. Unknown ids are ignored. */
   function select(ids, opts = {}) {
@@ -404,10 +406,12 @@
       next = uniq(list);
     }
     setSelection(next);
+    if (list.length && PID.Layers && list.every(id => isHidden(st.doc.get(id)))) PID.Layers.tellHidden(); // a jump to something not drawn
   }
   function clearSelection() { setSelection([]); }
 
   function setSelection(next, opts = {}) {
+    next = next.filter(id => !isHidden(st.doc.get(id)));
     const prev = st.selection;
     const same = prev.length === next.length && prev.every((id, i) => id === next[i]);
     if (same && !opts.force) return;
@@ -420,7 +424,7 @@
   /** Drop ids that no longer exist (after remove / reset). */
   function pruneSelection() {
     if (!st.doc) return;
-    const next = st.selection.filter(id => st.doc.has(id));
+    const next = st.selection.filter(id => st.doc.has(id) && !isHidden(st.doc.get(id)));
     if (next.length !== st.selection.length) setSelection(next);
   }
   function reapplyClasses() {
@@ -491,10 +495,9 @@
   function drawHover() {
     const g = ov('hover');
     clearLayer(g);
-    const id = st.hoverId;
+    const id = st.hoverId, it = id && st.doc.get(id);
+    if (id && (!it || isHidden(it))) { st.hoverId = null; return; } // gone, or its layer was hidden under the pointer
     if (!id || st.gesture || isSelected(id) || st.toolName !== 'select') return;
-    const it = st.doc.get(id);
-    if (!it) { st.hoverId = null; return; }
     const el = outlineFor(it, 'hover');
     if (el) g.appendChild(el);
   }
@@ -506,9 +509,9 @@
     for (const it of items) {
       const el = outlineFor(it, 'sel');
       if (!el) continue;
-      if (it.locked) el.classList.add('locked');
+      if (PID.isLocked(it, st.doc)) el.classList.add('locked');
       g.appendChild(el);
-      if (it.locked && el.tagName === 'rect') g.appendChild(lockBadge(+el.getAttribute('x') + +el.getAttribute('width'), +el.getAttribute('y')));
+      if (PID.isLocked(it, st.doc) && el.tagName === 'rect') g.appendChild(lockBadge(+el.getAttribute('x') + +el.getAttribute('width'), +el.getAttribute('y')));
       if (it.type === 'component' && items.length === 1) {
         // the label is draggable when the component is selected: show its extent
         const L = PID.Model.componentLabel(it, defOf(it));
@@ -544,13 +547,13 @@
     if (items.length !== 1) return;
     const it = items[0];
     if (it.type === 'pipe') {
-      if (it.locked) return;
+      if (PID.isLocked(it, st.doc)) return;
       const draw = pipesFn('drawHandles');
       if (draw) { safe(() => draw(g, it)); return; }
       it.points.forEach((p, i) => g.appendChild(handleRect(p[0], p[1], `v:${i}`, it.id, 'vertex')));
       return;
     }
-    if (it.locked) return;
+    if (PID.isLocked(it, st.doc)) return;
     if (it.type === 'shape' && it.shape === 'line') {
       g.appendChild(handleRect(it.x, it.y, 'lend:0', it.id, 'endpoint'));
       g.appendChild(handleRect(it.x + it.w, it.y + it.h, 'lend:1', it.id, 'endpoint'));
@@ -646,7 +649,7 @@
       const r = px(opts.portRadius || PORT_SNAP_PX);
       let best = null;
       for (const it of d.items) {
-        if (it.type !== 'component' || exclude.has(it.id)) continue;
+        if (it.type !== 'component' || exclude.has(it.id) || isHidden(it)) continue;
         const b = PID.Symbols.bboxWorld(it, defOf(it));
         if (p.x < b.x - r || p.x > b.x + b.w + r || p.y < b.y - r || p.y > b.y + b.h + r) continue;
         for (const q of PID.Symbols.portsWorld(it, defOf(it))) {
@@ -661,7 +664,7 @@
       const r = px(opts.pipeRadius || PIPE_SNAP_PX);
       let best = null;
       for (const it of d.items) {
-        if (it.type !== 'pipe' || exclude.has(it.id)) continue;
+        if (it.type !== 'pipe' || exclude.has(it.id) || isHidden(it)) continue;
         const pts = it.points;
         for (let i = 1; i < pts.length; i++) {
           const q = G.distToSegment(p, pts[i - 1], pts[i]);
@@ -880,7 +883,8 @@
    *  rigid   — pipes transformed with them: selected pipes that are not tied to a static component, plus unselected
    *            pipes whose both ends are connected to transformed components
    *  comps   — ids of transformed components (their other pipes follow via PID.Pipes.followComponents)
-   *  affected — id -> geometry snapshot of everything that may change (for cancel / restore) */
+   *  affected — id -> geometry snapshot of everything that may change (for cancel / restore)
+   *  branches — the same for the lines that tee into one of these and follow it (pipes.js) */
   function planTransform(items) {
     const d = st.doc;
     const ids = new Set(items.map(i => i.id));
@@ -903,12 +907,14 @@
     const affected = new Map();
     for (const it of others.concat(rigid)) affected.set(it.id, geomOf(it));
     for (const id of comps) for (const p of d.connectedPipes(id)) if (!affected.has(p.id)) affected.set(p.id, geomOf(p));
-    return { items, others, rigid, rigidIds, comps: Array.from(comps), affected };
+    const branches = new Map(), teed = pipesFn('withBranches');
+    if (teed) for (const id of teed(d, Array.from(affected.keys()))) if (!affected.has(id)) branches.set(id, geomOf(d.get(id)));
+    return { items, others, rigid, rigidIds, comps: Array.from(comps), affected, branches };
   }
   /** Put every item of a plan back to its snapshot. */
   function restorePlan(plan) {
     const patches = [];
-    for (const [id, g] of plan.affected) if (st.doc.has(id)) patches.push({ id, patch: PID.clone(g) });
+    for (const [id, g] of [...plan.affected, ...plan.branches]) if (st.doc.has(id)) patches.push({ id, patch: PID.clone(g) });
     if (patches.length) st.doc.updateMany(patches);
   }
   /** Rigid pipes that moved away from components that stayed: disconnect those ends. */
@@ -948,10 +954,10 @@
     const skip = new Set(plan ? plan.affected.keys() : []);
     skip.add(comp.id);
     for (const it of d.items) {
-      if (skip.has(it.id)) continue;
+      if (skip.has(it.id) || isHidden(it)) continue;
       if (it.type === 'component') {
         for (const q of PID.Symbols.portsWorld(it, defOf(it))) out.push({ x: q.x, y: q.y, item: it.id, port: q.id });
-      } else if (it.type === 'pipe' && !it.locked) {
+      } else if (it.type === 'pipe' && !PID.isLocked(it, st.doc)) {
         const n = it.points.length;
         if (!it.from) out.push({ x: it.points[0][0], y: it.points[0][1], pipe: it.id, end: 'from' });
         if (!it.to) out.push({ x: it.points[n - 1][0], y: it.points[n - 1][1], pipe: it.id, end: 'to' });
@@ -1006,7 +1012,7 @@
     const single = items.length === 1 && items[0].type === 'component' ? items[0] : null;
     const targets = single ? magnetTargets(single, plan) : null;
     const alignTargets = anchorItem.type === 'component' && items.length <= 12
-      ? st.doc.components().filter(c => !plan.affected.has(c.id)).map(c => ({ x: c.x, y: c.y })) : null;
+      ? st.doc.components().filter(c => !plan.affected.has(c.id) && !isHidden(c)).map(c => ({ x: c.x, y: c.y })) : null;
     const label = labelFor(items);
     let cur = { dx: 0, dy: 0 }, magnet = null, guides = [];
 
@@ -1072,6 +1078,7 @@
   function itemsInBox(R, mode) {
     const out = [];
     for (const it of st.doc.items) {
+      if (isHidden(it)) continue;
       let pts = null;
       if (it.type === 'pipe') pts = it.points;
       else if (it.type === 'shape' && it.shape === 'line') pts = [[it.x, it.y], [it.x + it.w, it.y + it.h]];
@@ -1217,7 +1224,7 @@
   }
 
   function handleGesture(it, handle, ctx0) {
-    if (!it || it.locked) return null;
+    if (!it || PID.isLocked(it, st.doc)) return null;
     if (/^scale:/.test(handle)) {
       if (it.type === 'component') { const g = scaleGesture(it); g.init(ctx0); return g; }
       return resizeGesture(it, handle);
@@ -1292,7 +1299,7 @@
     beginGesture(pressGesture(ev, ctx, {
       onDrag: c0 => {
         if (!isSelected(id)) return null;
-        if (it.locked) return marqueeGesture(c0, additive);
+        if (PID.isLocked(it, st.doc)) return marqueeGesture(c0, additive);
         return moveGesture(c0, id);
       },
       onClick: () => {
@@ -1337,7 +1344,7 @@
   /** Press on a port marker: start a pipe from it (pipes.js handles the press-drag-release). */
   function pressPort(ev, ctx) {
     const t = ctx.target;
-    if (st.tools.has('pipe') && t.item && !t.item.locked) {
+    if (st.tools.has('pipe') && t.item && !PID.isLocked(t.item, st.doc)) {
       const port = PID.Symbols.port(t.item, t.port, defOf(t.item));
       const before = currentLineType();
       const lineType = lineTypeForPort(t.item, t.port);
@@ -1377,7 +1384,7 @@
     if (t.kind === 'port') hint = st.tools.has('pipe') ? 'Drag from the port to draw a pipe — release on another port to connect' : 'Port';
     else if (t.kind === 'handle') hint = handleHint(t.handle);
     else if (t.kind === 'label' && isSelected(t.id) && st.selection.length === 1) hint = 'Drag to move the label';
-    else if ((t.kind === 'item' || t.kind === 'label') && t.item && t.item.locked) hint = `${itemLabel(t.item)} is locked (Ctrl+Shift+L to unlock)`;
+    else if ((t.kind === 'item' || t.kind === 'label') && t.item && PID.isLocked(t.item, st.doc)) hint = `${itemLabel(t.item)} is locked ${t.item.locked ? '(Ctrl+Shift+L to unlock)' : 'with its layer (View ▸ Layers…)'}`;
     else if (t.kind === 'item' && t.item) hint = `${describeItem(t.item)} · double-click to edit`;
     setHint(hint || toolHint());
   }
@@ -1401,7 +1408,7 @@
       const t = ctx.target;
       if (t.kind === 'handle') return pressHandle(ev, ctx);
       if (t.kind === 'port') return pressPort(ev, ctx);
-      if (t.kind === 'label' && t.item && !t.item.locked && st.selection.length === 1 && st.selection[0] === t.id &&
+      if (t.kind === 'label' && t.item && !PID.isLocked(t.item, st.doc) && st.selection.length === 1 && st.selection[0] === t.id &&
           (t.item.type === 'component' || t.item.type === 'pipe')) {
         const it = t.item;
         beginGesture(pressGesture(ev, ctx, { onDrag: c0 => labelGesture(it, c0) }));
@@ -1591,7 +1598,7 @@
     const t = ev.target && ev.target.nodeType === 1 ? ev.target : null;
     if (!t || t === document.body || t === document.documentElement) return true;
     if (st.wrap && st.wrap.contains(t)) return true;
-    if (t.closest && t.closest('#left-panel, #right-panel, #menu-root, #modal-root, [role="menu"], [role="tablist"], [role="listbox"]')) return false;
+    if (t.closest && t.closest('#left-panel, #right-panel, .layers-panel, #menu-root, #modal-root, [role="menu"], [role="tablist"], [role="listbox"]')) return false;
     if ((ev.key === ' ' || ev.code === 'Space') && /^(BUTTON|A|SUMMARY)$/.test(t.tagName)) return false;
     return true;
   }
@@ -1698,7 +1705,7 @@
     const r = px(INLINE_PX);
     let best = null;
     for (const p of st.doc.pipes()) {
-      if (p.locked) continue;
+      if (PID.isLocked(p, st.doc)) continue;
       const pts = p.points;
       for (let i = 1; i < pts.length; i++) {
         const a = pts[i - 1], b = pts[i];
@@ -1823,14 +1830,14 @@
       const aligned = t && alignInline(item, t, p);
       if (aligned) { item = aligned; target = t; }
     }
-    return { item, target, def };
+    return { item, target, def, alt: !!o.alt };
   }
 
   /** Add the component of a placement (splitting the pipe for inline targets) with one commit, and select it. */
   function commitPlacement(pl) {
     const d = st.doc;
     const src = pl.item;
-    const it = d.add(PID.Model.component(src.symbol, src.x, src.y, { rot: src.rot, flipX: src.flipX, flipY: src.flipY }));
+    const it = d.addNew(PID.Model.component(src.symbol, src.x, src.y, { rot: src.rot, flipX: src.flipX, flipY: src.flipY }));
     if (!it) return null;
     let inline = false;
     if (pl.target) {
@@ -1838,6 +1845,8 @@
       inline = fn ? safe(() => fn(it.id, pl.target) !== false, false) : safe(() => localInsertInline(it.id, pl.target), false);
     }
     d.commit(inline ? `Insert ${pl.def.name} into line` : `Add ${pl.def.name}`);
+    const under = !pl.target && !pl.alt && pipesFn('findInlineTarget');
+    if (under && safe(() => under(it, { locked: true }), null)) toast(`The line here is locked, so ${it.tag || pl.def.name} is not connected to it.`, 'warn');
     select([it.id]);
     return it;
   }
@@ -2113,7 +2122,7 @@
         const cur = st.doc.get(id);
         if (!cur) return;
         if (!val.trim()) {
-          if (cur.locked) { toast('A locked text cannot be deleted.', 'warn'); return; }
+          if (PID.isLocked(cur, st.doc)) { toast('A locked text cannot be deleted.', 'warn'); return; }
           st.doc.remove([id]);
           st.doc.commit('Delete text');
           return;
@@ -2129,7 +2138,7 @@
       id: null, x: p.x, y: p.y, text: '', size: 12, bold: false, italic: false, anchor: 'start', rot: 0, color: null,
       onCommit(val) {
         if (!val.trim()) return;
-        const it = st.doc.add(PID.Model.text(p.x, p.y, val));
+        const it = st.doc.addNew(PID.Model.text(p.x, p.y, val));
         st.doc.commit('Add text');
         if (!opts.keepTool && st.toolName === 'text') setTool('select');
         select([it.id]);
@@ -2376,7 +2385,7 @@
 
   function addShape(kind, x, y, w, h, keepTool) {
     const D = SHAPES[kind];
-    const it = st.doc.add(PID.Model.shape(kind, x, y, w, h, { dash: D.dash }));
+    const it = st.doc.addNew(PID.Model.shape(kind, x, y, w, h, { dash: D.dash }));
     if (!it) return null;
     st.doc.commit(`Add ${D.name}`);
     if (!keepTool) setTool('select');
@@ -2459,7 +2468,8 @@
       const def = defOf(it);
       if (def && def.custom && !def.missing) customSymbols[it.symbol] = PID.clone(PID.Symbols.get(it.symbol) || st.doc.data.customSymbols[it.symbol] || def);
     }
-    const clip = { format: CLIP_FORMAT, version: 1, stamp: Date.now(), items: PID.clone(items), customSymbols, bounds: unionBounds(items) };
+    const layers = Object.fromEntries(PID.LayerLib.rules(st.doc).list.map(l => [l.id, l.name])); // another project knows them by name only
+    const clip = { format: CLIP_FORMAT, version: 1, stamp: Date.now(), items: PID.clone(items), customSymbols, layers, bounds: unionBounds(items) };
     if (opts.store !== false) {
       st.clipboard = clip;
       st.pasteCount = 0;
@@ -2485,7 +2495,7 @@
 
   /** Clipboard items ready for doc.add: new ids, connections remapped inside the batch (other ends become free),
    *  translated by (dx, dy), fresh tags (auto-tag / new instrument loops; instruments of one loop share the new loop). */
-  function prepareClipItems(src, dx, dy) {
+  function prepareClipItems(src, dx, dy, layers = {}) {
     const list = PID.clone(src).filter(it => it && ID_PREFIX[it.type]);
     const ids = new Map();
     for (const it of list) ids.set(it.id, PID.uid(ID_PREFIX[it.type]));
@@ -2495,6 +2505,11 @@
     for (const it of list) {
       it.id = ids.get(it.id);
       it.locked = false;
+      if (it.layer) {
+        // another project: the layer with the same name; a hidden or locked layer takes no new items: the automatic one
+        const LL = PID.LayerLib, r = LL.rules(st.doc), l = LL.find(r, it.layer) || r.list.find(x => x.name === layers[it.layer]);
+        if (!LL.takesNew(l)) delete it.layer; else if (l.id) it.layer = l.id;
+      }
       if (it.type === 'pipe') {
         it.points = (it.points || []).map(p => [clean(+p[0] + dx), clean(+p[1] + dy)]);
         for (const end of ['from', 'to']) {
@@ -2560,7 +2575,7 @@
       st.pasteCount = (st.pasteCount || 0) + 1;
       dx = dy = PASTE_OFFSET * st.pasteCount;
     }
-    const added = st.doc.add(prepareClipItems(clip.items, dx, dy));
+    const added = st.doc.add(prepareClipItems(clip.items, dx, dy, clip.layers));
     if (!added.length) return [];
     st.doc.commit(args.label || `Paste ${labelFor(added)}`);
     if (st.toolName !== 'select') setTool('select');
@@ -2571,7 +2586,7 @@
   function cutSelection() {
     const clip = copySelection();
     if (!clip) return 0;
-    return deleteSelection({ label: `Cut ${labelFor(selectedItems().filter(i => !i.locked))}` });
+    return deleteSelection({ label: `Cut ${labelFor(selectedItems().filter(i => !PID.isLocked(i, st.doc)))}` });
   }
   function duplicateSelection() {
     const clip = copySelection({ store: false });
@@ -2585,10 +2600,10 @@
 
   function deleteSelection(opts = {}) {
     const sel = selectedItems();
-    const del = sel.filter(i => !i.locked);
+    const del = sel.filter(i => !PID.isLocked(i, st.doc));
     const locked = sel.length - del.length;
     if (!del.length) {
-      if (locked) toast('Locked items cannot be deleted — unlock them first (Ctrl+Shift+L).', 'warn');
+      if (locked) toast(sel.some(i => i.locked) ? 'Locked items cannot be deleted — unlock them first (Ctrl+Shift+L).' : 'The layer of these items is locked — unlock it in View ▸ Layers.', 'warn');
       return 0;
     }
     flushNudge();
@@ -2618,7 +2633,7 @@
     return st.doc.commit(`${flag ? 'Lock' : 'Unlock'} ${labelFor(items)}`);
   }
 
-  const transformable = it => !it.locked && it.type !== 'block';
+  const transformable = it => !PID.isLocked(it, st.doc) && it.type !== 'block';
   const rotPt = (x, y, c, deg) => { const p = G.apply(G.rotate(deg, c.x, c.y), x, y); return { x: clean(p.x), y: clean(p.y) }; };
 
   /** Rotation / mirror centre: a single component turns in place; anything else about its (snapped) centre. */
@@ -2684,7 +2699,7 @@
     const sel = selectedItems();
     const items = sel.filter(transformable);
     if (!items.length) {
-      if (sel.some(i => i.locked)) toast('Locked items cannot be rotated.', 'warn');
+      if (sel.some(i => PID.isLocked(i, st.doc))) toast('Locked items cannot be rotated.', 'warn');
       return false;
     }
     const c = transformPivot(items);
@@ -2695,7 +2710,7 @@
     const sel = selectedItems();
     const items = sel.filter(transformable);
     if (!items.length) {
-      if (sel.some(i => i.locked)) toast('Locked items cannot be flipped.', 'warn');
+      if (sel.some(i => PID.isLocked(i, st.doc))) toast('Locked items cannot be flipped.', 'warn');
       return false;
     }
     const H = axis === 'h';
@@ -2761,7 +2776,7 @@
     const patches = [];
     for (const id of ids) {
       const p = st.doc.get(id);
-      if (!p || p.type !== 'pipe' || p.locked || p.lineType === type) continue;
+      if (!p || p.type !== 'pipe' || PID.isLocked(p, st.doc) || p.lineType === type) continue;
       const patch = { lineType: type };
       if ((p.arrow || 'none') === defArrow(p.lineType) && defArrow(type) !== p.arrow) patch.arrow = defArrow(type);
       patches.push({ id, patch });
@@ -2867,6 +2882,7 @@
     if (!q || !st.doc) return [];
     const hits = [];
     for (const it of st.doc.items) {
+      if (isHidden(it)) continue;
       const tag = String(it.tag || '').toLowerCase();
       const hay = [it.tag, it.desc, it.text, it.lineNo, it.label, it.title, it.type === 'component' ? defOf(it).name : '']
         .filter(Boolean).join('\n').toLowerCase();
@@ -2968,7 +2984,7 @@
 
   function insertText(at) {
     const p = gridPt(at || viewCentre());
-    const it = st.doc.add(PID.Model.text(p.x, p.y, 'TEXT'));
+    const it = st.doc.addNew(PID.Model.text(p.x, p.y, 'TEXT'));
     st.doc.commit('Insert text');
     if (st.toolName !== 'select') setTool('select');
     select([it.id]);
@@ -3005,7 +3021,7 @@
     const c = at || viewCentre();
     const w = +PID.Model.block(kind, 0, 0).w || 300;
     const p = gridPt({ x: c.x - w / 2, y: c.y - 40 });
-    const it = st.doc.add(PID.Model.block(kind, p.x, p.y));
+    const it = st.doc.addNew(PID.Model.block(kind, p.x, p.y));
     if (!at) {
       // menu / toolbar insert: do not drop the block on top of the drawing
       const spot = freeSpotFor(it);
@@ -3085,7 +3101,7 @@
       }
       m.push({
         label: 'Line type', icon: 'pipe', children: PID.LineTypes.order.map(k => ({
-          label: PID.LineTypes[k].name, checked: pipes.every(p => p.lineType === k), disabled: pipes.every(p => p.locked),
+          label: PID.LineTypes[k].name, checked: pipes.every(p => p.lineType === k), disabled: pipes.every(p => PID.isLocked(p, st.doc)),
           onClick: () => setLineType(pipes.map(p => p.id), k),
         })),
       });
@@ -3138,7 +3154,7 @@
     const reg = (name, def) => C.register(name, Object.assign({ group: name.split('.')[0] }, def));
     const ready = () => st.inited && !!st.doc;
     const hasSel = () => ready() && st.selection.length > 0;
-    const unlockedSel = () => ready() && selectedItems().some(i => !i.locked);
+    const unlockedSel = () => ready() && selectedItems().some(i => !PID.isLocked(i, st.doc));
     const rotatable = () => ready() && selectedItems().some(transformable);
     const nAlign = n => () => ready() && alignables().length >= n;
 
@@ -3249,8 +3265,14 @@
         if (dims !== st.sheetDims) { st.sheetDims = dims; zoomFit(); } // a new paper size: show all of it
         break;
       }
+      case 'update':
+        pruneSelection(); // put on a hidden layer
+        if (st.find) updateFind();
+        break;
       case 'settings':
+        pruneSelection();
         scheduleGrid();
+        if (st.find && (!e.keys || e.keys.indexOf('layers') >= 0)) updateFind();
         break;
       default:
         break;
@@ -3259,6 +3281,7 @@
   }
 
   function onLibraryChange(e) {
+    pruneSelection(); // a symbol of another category may be on a hidden layer now
     if (st.toolName !== 'place' || !place.symbol || (e && e.id && e.id !== place.symbol)) return;
     if (e && e.action === 'remove' && !PID.Symbols.get(place.symbol)) { setTool('select'); return; }
     place.def = st.doc.symbolDef(place.symbol);

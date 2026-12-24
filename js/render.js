@@ -325,6 +325,7 @@
     const hops = mode !== 'none' || !!opts.force;
     const H = [], V = [];
     for (const p of doc.items) {
+      if (opts.skip && opts.skip(p.id)) continue; // not drawn (hidden layer): no hop over it
       if (p.type !== 'pipe' || !p.points || p.points.length < 2) continue;
       const wave = PID.LineTypes.get(p.lineType).deco === 'wave';
       const pts = p.points;
@@ -524,8 +525,9 @@
       const doc = this.doc;
       while (this.layer.firstChild) this.layer.removeChild(this.layer.firstChild);
       this.els.clear(); this.types.clear(); this.jumpSig.clear();
-      this.jumps = computeJumps(doc);
-      this.labels = autoLabels(doc, this.jumps);
+      this.states = layerStates(doc);
+      this.jumps = this.findJumps();
+      this.labels = autoLabels(doc, this.jumps, this.hidden());
       const frag = document.createDocumentFragment();
       for (const it of doc.items) {
         const el = this.build(it);
@@ -538,7 +540,21 @@
       PID.bus.emit('render:all', { layer: this.layer });
     }
 
+    hidden() { return hiddenIn(this.states); }
+    findJumps() { return computeJumps(this.doc, { skip: this.hidden() }); }
+
+    /** Element of an item as its layer wants it (js/layers-lib.js): colour, or not displayed. */
     build(it) {
+      const el = this.buildPlain(it);
+      const s = el && this.states && this.states.get(it.id);
+      if (s) {
+        layerColor(el, it, s);
+        if (!s.visible) el.classList.add('layer-hidden');
+      }
+      return el;
+    }
+
+    buildPlain(it) {
       if (it.type !== 'pipe') return buildItem(it, this.doc, { hit: this.opts.hit });
       const jumps = this.jumps.get(it.id) || [];
       const crossings = (this.jumps.crossings && this.jumps.crossings.get(it.id)) || [];
@@ -555,7 +571,7 @@
       const el = this.build(it);
       if (!el) return null;
       if (old) {
-        old.classList.forEach(c => { if (!/^(item|item-|lt-|shape-|block-|locked$|missing$|error$)/.test(c)) el.classList.add(c); });
+        old.classList.forEach(c => { if (!/^(item|item-|lt-|shape-|block-|locked$|layer-hidden$|missing$|error$)/.test(c)) el.classList.add(c); });
       }
       if (old && old.parentNode === this.layer) this.layer.replaceChild(el, old);
       else this.insert(it, el);
@@ -588,14 +604,16 @@
       const ids = e.ids || [];
       const typeOf = id => (doc.get(id) ? doc.get(id).type : this.types.get(id));
       const pipeTouched = ids.some(id => typeOf(id) === 'pipe') ||
-        (e.kind === 'settings' && (!e.keys || e.keys.indexOf('lineJumps') >= 0));
+        (e.kind === 'settings' && (!e.keys || e.keys.indexOf('lineJumps') >= 0 || e.keys.indexOf('layers') >= 0));
+      const before = this.states;
+      this.states = layerStates(doc);
       const compTouched = (e.kind === 'add' || e.kind === 'remove' ||
         (e.kind === 'update' && (!e.keys || e.keys.some(k => BLOCK_DATA_KEYS.indexOf(k) >= 0)))) &&
         ids.some(id => typeOf(id) === 'component');
-      if (pipeTouched) this.jumps = computeJumps(doc);
+      if (pipeTouched) this.jumps = this.findJumps();
       // automatic line labels avoid symbols, tags and each other: any geometry change may move some of them
       const labelsLive = !!(PID.LabelLayout && e.kind !== 'reorder');
-      if (labelsLive) this.labels = autoLabels(doc, this.jumps);
+      if (labelsLive) this.labels = autoLabels(doc, this.jumps, this.hidden());
       const done = new Set();
 
       switch (e.kind) {
@@ -642,6 +660,11 @@
           if (s !== this.jumpSig.get(it.id) || (modeChanged && jumps.length)) { this.rerender(it.id); done.add(it.id); }
         }
       }
+      if (before || this.states) { // layer changed, or another line type moved a valve to another discipline
+        for (const it of doc.items) {
+          if (!done.has(it.id) && stateKey(before, it.id) !== stateKey(this.states, it.id)) { this.rerender(it.id); done.add(it.id); }
+        }
+      }
       if (compTouched) this.rerenderBlocks(done);
     }
 
@@ -650,23 +673,32 @@
     }
 
     onLibrary(e) {
-      const id = e && e.id;
+      const id = e && e.id, before = this.states;
+      this.states = layerStates(this.doc); // the changed symbol may belong to another discipline layer now
       for (const it of this.doc.items) {
-        if (it.type === 'component' && (!id || it.symbol === id)) this.rerender(it.id);
+        if ((it.type === 'component' && (!id || it.symbol === id)) || stateKey(before, it.id) !== stateKey(this.states, it.id)) this.rerender(it.id);
       }
       this.rerenderBlocks();
     }
   }
+
+  const layerStates = doc => (PID.LayerLib ? PID.LayerLib.states(doc) : null);
+  /** Test 'is this item on a hidden layer?', or null when no layer rules apply. */
+  const hiddenIn = states => (states ? id => !states.get(id).visible : null);
+  const stateKey = (states, id) => { const s = states && states.get(id); return s ? `${s.visible ? 1 : 0}${s.color || ''}` : '1'; };
+  /** The layer colour applies to items without a colour of their own. */
+  function layerColor(el, it, s) { if (s.color && !it.color) el.setAttribute('color', s.color); }
 
   const sig = jumps => (jumps && jumps.length ? jumps.map(j => `${j.seg}:${f(j.x)}:${f(j.y)}`).join('|') : '');
   /** What a pipe's rendering depends on besides its own data: its hops, and its crossings when it shows a label. */
   const pipeSig = (pipe, jumps, crossings, labelAt) =>
     sig(jumps) + (pipe.showLabel !== false && pipe.lineNo && (pipe.labelPos === null || pipe.labelPos === undefined || pipe.labelPos === '')
       ? '#' + sig(crossings) + (labelAt ? `@${f(labelAt.x)}:${f(labelAt.y)}:${labelAt.below ? 1 : 0}` : '') : '');
-  /** Positions of the automatic line labels (PID.LabelLayout, js/quality.js) or null when that module is absent. */
-  function autoLabels(doc, jumps) {
+  /** Positions of the automatic line labels (PID.LabelLayout, js/quality.js) or null when that module is absent.
+   *  skip(id): items that are not drawn. */
+  function autoLabels(doc, jumps, skip) {
     if (!PID.LabelLayout || !PID.LabelLayout.compute || !doc || (doc.settings && doc.settings.autoLabels === false)) return null;
-    try { return PID.LabelLayout.compute(doc, jumps); } catch (err) { console.error('[PID.Render] label layout', err); return null; }
+    try { return PID.LabelLayout.compute(doc, jumps, { skip }); } catch (err) { console.error('[PID.Render] label layout', err); return null; }
   }
 
   /* ================================================================================================================
@@ -726,18 +758,25 @@
       } catch (e) { return null; }
     },
 
-    /** Render every item of `doc` into `targetG` once (no listeners). opts: {jumps=true, hit=false}. */
+    /** Render every item of `doc` into `targetG` once (no listeners). opts: {jumps=true, hit=false, output, screen}.
+     *  output: as printed — without the items of layers that are hidden or do not print; screen: without hidden layers. */
     renderStatic(doc, targetG, opts = {}) {
-      const all = computeJumps(doc);
+      const states = layerStates(doc);
+      const hidden = hiddenIn(states);
+      const left = !states ? null : opts.output ? id => !PID.LayerLib.isPrinted(states.get(id)) : opts.screen ? hidden : null;
+      const all = computeJumps(doc, { skip: left });
       const jumps = opts.jumps === false ? new Map() : all;
-      const labels = autoLabels(doc, all);
+      // a line number is printed where the screen shows it: it makes room for everything visible there, printed or not
+      const labels = opts.output && states ? autoLabels(doc, computeJumps(doc, { skip: hidden }), hidden) : autoLabels(doc, all, left);
       const frag = document.createDocumentFragment();
       for (const it of doc.items) {
+        if (left && left(it.id)) continue;
         const pipe = it.type === 'pipe';
         const el = buildItem(it, doc, {
           jumps: pipe ? (jumps.get(it.id) || []) : undefined, crossings: pipe ? (all.crossings.get(it.id) || []) : undefined, hit: !!opts.hit,
           labelAt: pipe && labels ? labels.get(it.id) : undefined,
         });
+        if (el && states) layerColor(el, it, states.get(it.id));
         if (el) frag.appendChild(el);
       }
       targetG.appendChild(frag);

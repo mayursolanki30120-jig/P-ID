@@ -642,6 +642,9 @@
       if (inlineClause(text)) return;
       if (utilityClause(text)) return;
       if (addEquipmentClause(text)) return;
+      // 'add a drain on the pump': the pump is where it goes, not something to add
+      const put = /^(?:please\s+)?(?:add|install|put|place|insert|include|provide|attach|fit|mount)\s+(.+?)\s+(?:on|onto|to|at|for|of|in|into|after|before|between|downstream|upstream)\s/i.exec(text);
+      if (put && !scanKinds(put[1], isEquipId).hits.length && !TAG_RE.test(put[1])) { st.unrecognised.push(text); return; }
       // a lone equipment list: 'a reactor R-101 and a pump P-101'
       const { hits } = scanKinds(text, isEquipId);
       if (hits.length) {
@@ -864,8 +867,11 @@
     const editLike = hasDrawing && (/^(please\s+)?(add|install|put|place|insert|include|provide|attach|fit|mount|connect)\b/.test(lower) ||
       (!/->|→|=>|\bfeeds?\b|\bthen\b/.test(lower) && /\b[a-z]{1,4}-?\d{2,5}[a-z]?\b/.test(lower)));
     const first = run(editLike);
-    const asOps = parallelPumpOps(first);
-    if (asOps) return asOps;
+    const own = parallelPumpOps(first);
+    if (own.length) {
+      const t = first.topology, left = ['equipment', 'lines', 'instruments', 'offPage', 'edits'].some(k => (t[k] || []).length);
+      return { mode: 'edit', ops: left ? own.concat({ op: 'add', topology: t }) : own, topology: null, understood: first.understood, unrecognised: first.unrecognised };
+    }
     // A description that turns out to be a new sheet must not borrow equipment from the open drawing: with the
     // sample open (it has a P-101), 'tank T-101 -> pump P-101 -> filter F-101' used to drop the pump and draw
     // battery-limit flags for it. Parse such a text again as if the sheet were empty.
@@ -877,13 +883,11 @@
    function parallelPumpOps(r) {
     const AE = PID.AIEdit && PID.AIEdit._helpers;
     const t = r && r.topology;
-    if (!AE || !AE.inParallelGroup || !doc || r.mode !== 'append' || !t || !t.edits || !t.edits.length) return null;
-    if (t.equipment.length || t.lines.length || t.instruments.length || (t.offPage || []).length) return null;
-    const ok = t.edits.every(e => (e.inline || []).length && e.inline.every(it => /valve/i.test(String(it.kind || ''))) && AE.inParallelGroup(doc, e.on, e.side));
-    if (!ok) return null;
-    const ops = [];
-    for (const e of t.edits) for (const it of e.inline) ops.push(Object.assign({ op: 'insertInline', on: `${e.on} ${e.side === 'in' ? 'suction' : 'discharge'}`, kind: it.kind }, it.tag ? { tag: it.tag } : {}));
-    return { mode: 'edit', ops, topology: null, understood: r.understood, unrecognised: r.unrecognised };
+    if (!AE || !AE.inParallelGroup || !doc || r.mode !== 'append' || !t || !t.edits) return [];
+    const mine = t.edits.filter(e => (e.inline || []).length && e.inline.every(it => /valve/i.test(String(it.kind || ''))) && AE.inParallelGroup(doc, e.on, e.side)), ops = [];
+    t.edits = t.edits.filter(e => !mine.includes(e));
+    for (const e of mine) for (const it of e.inline) ops.push(Object.assign({ op: 'insertInline', on: `${e.on} ${e.side === 'in' ? 'suction' : 'discharge'}`, kind: it.kind }, it.tag ? { tag: it.tag } : {}));
+    return ops;
    }
 
    function run(editLike) {
@@ -935,7 +939,7 @@
    *   T-101 to FEED TANK · add a flow meter on line P-1004 · add a gate valve between T-101 and P-101
    * ============================================================================================================== */
 
-  const EDIT_START = /^(?:please\s+)?(?:delete|remove|erase|drop|rename|retag|re-tag|renumber|move|relocate|shift|set|change|make|resize|update|convert|replace|turn|upgrade|duplicate|double|bypass|add|insert|install|put|place|provide|fit|give|mount|spare)\b/i;
+  const EDIT_START = /^(?:please\s+)?(?:delete|remove|erase|drop|rename|retag|re-tag|renumber|move|relocate|shift|set|change|make|resize|update|convert|replace|turn|upgrade|duplicate|double|bypass|add|insert|install|put|place|provide|fit|give|mount|spare|connect|join|link|draw|run|route)\b/i;
   const VALVE_KINDS = { globe: 'globeValve', gate: 'gateValve', ball: 'ballValve', butterfly: 'butterflyValve', plug: 'valve.plug', needle: 'valve.needle', diaphragm: 'valve.diaphragm' };
 
   function EditParser(doc) {
@@ -945,7 +949,7 @@
     for (const c of comps) if (c.tag) byTag.set(K(c.tag), { tag: up(c.tag), c });
     const lineNos = [];
     for (const p of doc.pipes()) if (p.lineNo && lineNos.indexOf(p.lineNo) < 0) lineNos.push(p.lineNo);
-    const out = { ops: [], understood: [], unrecognised: [] };
+    const out = { ops: [], understood: [], unrecognised: [], unread: [] };
     const say = s => out.understood.push(s);
     const tokens = text => {
       const r = [];
@@ -987,8 +991,239 @@
     }
     const isEquipTag = tag => { const e = byTag.get(K(tag)); return !!e && isEquipId(e.c.symbol); };
     const clean = s => String(s || '').trim().replace(/^(?:the|a|an)\s+/i, '').replace(/[.,;:!]+$/, '').trim();
+    /* ---- 'add a PSV and a drain on R-201 and V-201 set at 5 barg, a vent on T-101': items, places and what goes with them.
+     * Relief devices, vents, drains and sample points go anywhere, in-line items and gauges on a numbered line or between
+     * two items. What else such a sentence asks for goes back as a sentence of its own (back). Every word is read, or it
+     * is named (unread). A place that cannot be read: nothing of it is done (fail). ---- */
+    const RELIEF = /^relief\./, BRANCH = /^relief\.|^pipe\.(vent|drain)$|^elem\.sample$/;
+    const PLAIN = /^(?:low point|high point|open|local)$/i; // says nothing more about a vent, drain or gauge
+    const PUT = /^(?:(?:please|can you|could you|kindly)\s+)*(?:add|insert|install|put|place|provide|fit|mount|include|attach|(?:i|we)\s+(?:need|want))\s+/i;
+    const ON = /^(on|onto|to|for|at|of|in|into|between)\s+/i, MORE = /^(?:,\s*(?:and\s+)?|and\s+)/i;
+    const SIDES = '(suction|discharge|inlet|outlet|top|bottom|overhead)(?:\\s+(?:side|nozzle|line|pipe|connection))?';
+    const SIDE_OF = new RegExp('^' + SIDES + '(?:\\s+of(?:\\s+the)?\\s+|$)', 'i'), SIDE_END = new RegExp('\\s' + SIDES + '$', 'i');
+    const HINTS = 'upstream|downstream|before|after|ahead|behind|close|near|next|by|from|using|via|through|around|across';
+    const DEST = '(?:(?:venting|discharging|relieving|routed|piped|going|exhausting|blowing off|draining|returning|back|leading)\\s+)*(?:to|into)\\s';
+    const SIZE = '(?:size\\s+)?(?:DN\\s*\\d+|\\d+(?:[./]\\d+)?\\s*(?:"|\'\'|-?inch(?:es)?|mm))(?=[\\s,]|$)';
+    const EXTRA = '(?:set|setting|with|without|tag|tagged|named|called|as|' + HINTS + ')\\s|' + DEST + '|' + SIZE;
+    const ITEM_END = new RegExp('\\s*,|(?:^|\\s+)(?:(?:and|on|onto|to|for|at|of|in|into|between)\\s|' + EXTRA + ')', 'i');
+    const PLACE_END = new RegExp('\\s*,|\\s+(?:and\\s|at\\s+\\d|' + EXTRA + ')', 'i');
+    const X = { // what may follow an item or a place
+      set: /^(?:with\s+(?:an?\s+)?)?set(?:ting)?(?:\s+(?:pressure|point))?\s*(?:at|to|of|@|=)?\s*(\d[\d.]*\s*(?:m?bar|psi|[km]?pa|kg\/cm2?|atm|(?:in|mm)\s?wc|%)?\s*(?:\(?[ga]\)?)?)(?=[\s,]|$)/i,
+      tag: /^(?:with\s+)?(?:tag(?:ged)?(?:\s+(?:number|no\.?))?|named|called|as)\s+([A-Z]{1,4}-?\d{2,5}[A-Z]?)(?=[\s,]|$)/i,
+      to: new RegExp('^' + DEST + '+(?:the\\s+)?(.+?)(?=\\s*,|\\s+(?:and|set|setting|with|at)\\s|$)', 'i'),
+      at: /^at\s+(\d[\d.]*\s*(?:m?bar|psi|[km]?pa|kg\/cm2?|atm)\s*(?:\(?[ga]\)?)?)(?=[\s,]|$)/i,
+      size: new RegExp('^' + SIZE, 'i'),
+      with: /^with(?:out)?\s.+?(?=\s*,|\s+and\s+(?:an?|one)\s.+?\s(?:on|at|to|in|into|between)\s|\s+(?:on|at|to|in|into|onto|between)\s|$)/i,
+      hint: new RegExp('^(?:(?:just|right|directly)\\s+)?(?:' + HINTS + ')\\s.+?(?=\\s*,|\\s+and\\s|$)', 'i'),
+    };
+    const POS = /^(?:(?:just|right|directly)\s+)?(?:(after|behind|downstream of)|before|ahead of|upstream of)\s+/i; // a place next to an item
+    const plural = w => /[^s]s$/i.test(w);
+    const sameKind = (a, b) => a.split('.')[0] === b.split('.')[0];
+    /** A line number, or a part of one that is no tag -> as the drawing has it | as written | null. */
+    const lineNo = w => (/^\S+$/.test(w) && !byTag.has(K(w)) ? lineNos.find(n => up(n) === up(w)) || lineOf('line ' + w) : null);
 
-    const H = [];
+    /** The places that the words of one place name: [TAG | 'TAG side' | {line}] | null (no place) | {unknown: tag}. With a
+     *  side ('FV-101 inlet', or `beside`: before / after it) an in-line item is a place too. */
+    function placesIn(words, last, beside) {
+      const q = /^(both|all|each|every)\s+(?:of\s+)?/i.exec(words);
+      let w = (q ? words.slice(q[0].length) : words).replace(/^(?:the|an?)\s+/i, '').trim();
+      const L = /^(?:lines?|pipes?)\s+(?:no\.?\s+|number\s+)?(\S+)$/i.exec(w), no = lineNo(L ? L[1] : w);
+      if (no) return [{ line: no }];
+      if (L || /^(?:lines?|pipes?)\b/i.test(w)) return null;
+      let side = SIDE_OF.exec(w);
+      if (side) w = w.slice(side[0].length); else if ((side = SIDE_END.exec(w))) w = w.slice(0, side.index);
+      side = side ? ' ' + side[1].toLowerCase() : '';
+      if (!w) return side && last ? [last + side] : null;
+      const twin = /^([A-Z]{1,4}-?\d{2,5})([A-Z])\/([A-Z])$/i.exec(w), t = twin ? [] : tokens(w); // P-101A/B
+      if (twin) { const both = [twin[1] + twin[2], twin[1] + twin[3]].map(compTag); return both.every(Boolean) ? both.map(x => x + side) : { unknown: up(w) }; }
+      if (/(?:^|\s)(?:on|onto|at|of|for|in|to|and|between)\s/i.test(w) || t.length > 1) return null;
+      if (t.length) {
+        if (!byTag.has(t[0].key)) return lineOf(t[0].raw) ? null : { unknown: up(t[0].raw) };
+        const tag = byTag.get(t[0].key).tag, rest = w.slice(t[0].at + t[0].raw.length).replace(/^['’]s$/, '').trim(), before = w.slice(0, t[0].at);
+        if (!(side || beside || isEquipTag(tag)) || (rest && !kindOf(rest)) || isItem(before)) return null;
+        return [tag + side];
+      }
+      const { words: ws, hits } = scanKinds(w, isEquipId), hit = hits[0];
+      if (hits.length !== 1 || hit.end !== ws.length || isItem(ws.slice(0, hit.start).join(' '))) return null;
+      const all = comps.filter(c => c.tag && isEquipId(c.symbol)).sort((a, b) => a.x - b.x), about = ws.slice(0, hit.start);
+      if (q || plural(ws[ws.length - 1])) {
+        const list = all.filter(c => sameKind(c.symbol, hit.id));
+        return !list.length || (q && /both/i.test(q[1]) && list.length !== 2) ? null : list.map(c => up(c.tag) + side);
+      }
+      const like = [c => c.symbol === hit.id, c => sameKind(c.symbol, hit.id), c => catOf(c.symbol) === catOf(hit.id)].map(f => all.filter(f)).find(l => l.length) || [];
+      const c = like.find(x => about.length && about.every(a => norm(x.desc).split(' ').includes(a))) || like[0];
+      if (!c) return null;
+      said.push(`"${w}" = ${up(c.tag)}`);
+      return [up(c.tag) + side];
+    }
+    /** Do the words name something to add? */
+    const isItem = w => /\b(vents?|drains?)\b/i.test(w) || scanKinds(w, isInlineId).hits.length > 0 || findInstruments(w).length > 0;
+    let said = [];
+
+    function additions(text) {
+      text = text.replace(/\s+\(([^)]*)\)/g, ', $1');
+      const verb = PUT.exec(text), found = { ops: [], back: [], unread: [] };
+      let s = (verb ? text.slice(verb[0].length) : text).replace(/[\s,]+(?:please|thanks|thank you|now|too|also|as well)$/i, '').trim(), items = [], places = null, lead = '', mixed = false;
+      said = [];
+      const take = re => { const m = re.exec(s); if (m) s = s.slice(m[0].length).trim(); return m; };
+      const until = re => { const m = re.exec(s), w = (m ? s.slice(0, m.index) : s).trim(); s = m ? s.slice(m.index).trim() : ''; return w; };
+      const peek = fn => { const was = s, n = said.length, r = fn(); s = was; said.length = n; return r; };
+
+      /** One item: {raw, kind, count, tag, extra}; kind '' = not for this reader. */
+      function item(before) {
+        if (before && take(/^(?:one|another(?:\s+one)?|the same)\s+(?=(?:on|at|to|for|in|between)\s)/i)) return Object.assign({}, before, { tag: '', extra: [] });
+        const was = s, head = take(/^(?:(an?|one|two|three|four|[2-4](?=\s+(?!inch)[a-z]{3})|another|the)\s+)?(?:(?:new|extra|additional|second|third|spare)\s+)?/i), size = take(X.size);
+        const w = until(ITEM_END), raw = was.slice(0, was.length - s.length).trim();
+        const tag = tokens(w).find(t => !/^DN/i.test(t.raw)), words = norm(tag ? w.replace(tag.raw, ' ') : w), o = { raw, kind: '', count: +head[1] || NUMBERS[(head[1] || '').toLowerCase()] || 1, tag: tag ? up(tag.raw) : '', extra: [] };
+        const { words: ws, hits } = scanKinds(words), hit = hits[0], own = /^(.*?)\s*\b(vent|drain|relief device)s?$/.exec(words);
+        if (hits.length === 1) { o.kind = hit.id; o.extra = ws.filter((x, i) => i < hit.start || i >= hit.end); }
+        else if (!hits.length && own) { o.kind = own[2] === 'relief device' ? 'relief.psv' : 'pipe.' + own[2]; o.extra = own[1].split(' ').filter(Boolean); }
+        else if (!words && tag && /^P[SR]V/.test(o.tag)) o.kind = /^PR/.test(o.tag) ? 'relief.prv' : 'relief.psv';
+        o.branch = BRANCH.test(o.kind);
+        if (!o.branch && !isInlineId(o.kind)) o.kind = '';
+        o.extra = [size && size[0].trim(), o.extra.join(' ')].filter(x => x && !PLAIN.test(x));
+        return o;
+      }
+      /** What follows an item or a place and belongs to it. */
+      function extras(o, place) {
+        for (;;) {
+          const was = s;
+          if (place) take(MORE);
+          let m = take(X.set) || take(X.at);
+          if (m) { o.set = up(m[1]).replace(/\s+/g, ' ').trim(); continue; }
+          if ((m = take(X.tag))) { o.tag = up(m[1]); continue; }
+          if (place && (m = take(X.to))) { if (compTag(m[1])) o.extra.push(m[0].trim()); else { o.to = up(clean(m[1])); o.toText = m[0].trim(); } continue; }
+          if ((m = take(X.size) || take(X.with) || (place && take(X.hint)))) { o.extra.push(m[0].trim()); continue; }
+          s = was;
+          return;
+        }
+      }
+      /** The places after 'on' (or after 'before', 'behind': on that side of the item): [{on, line, raw, set, to, tag, extra}] | null. */
+      function placeList(word, side) {
+        const list = [], line = /^between$/i.test(word) ? null : take(/^(?:the\s+)?(?:line|pipe)\s+(between|from)\s+/i);
+        if (/^between$/i.test(word) || line) {
+          const a = until(line && /from/i.test(line[1]) ? /\s+to\s/i : /\s+and\s/i), b = take(/^(?:to|and)\s+/i) && until(PLACE_END), ends = [a, b].map(w => (w ? placesIn(w) : null));
+          for (const e of ends) if (e && e.unknown) return e;
+          if (!ends.every(e => e && e.length === 1 && typeof e[0] === 'string')) return null;
+          const [from, to] = ends.map(e => compTag(e[0])), p = { on: { from, to }, line: true, raw: `between ${a} and ${b}`, extra: [] };
+          extras(p, true);
+          return [p];
+        }
+        for (;;) {
+          const was = s, again = list.length ? take(ON) : null, raw = until(PLACE_END), last = list.length ? compTag(String(list[list.length - 1].on)) : null, r = placesIn(raw, last, side);
+          if (again) word = again[1].toLowerCase();
+          if (r && r.unknown) return r;
+          if (!r) { if (!list.length) return null; s = was; return list; }
+          const o = { extra: [] };
+          extras(o, true);
+          list.push(...r.map((on, i) => Object.assign({}, o, { extra: i ? [] : o.extra, raw: `${word} ${raw}`, on: on.line || (side && compTag(on) === on ? on + side : on), line: !!on.line || !isEquipTag(compTag(on)) })));
+          const next = s;
+          if (!take(MORE)) return list;
+          const p = !/^(?:an?|one|another|two|three|four|new)\s/i.test(s) && peek(() => { take(ON); return placesIn(until(PLACE_END), compTag(String(list[list.length - 1].on)), side); }); // 'and a pump': an item
+          if (!p) { s = next; return list; }
+        }
+      }
+
+      while (s) {
+        const start = s;
+        items = [];
+        do {
+          const it = item(items[items.length - 1] || lead);
+          extras(it, false);
+          items.push(it);
+        } while (!ON.test(s) && take(MORE));
+        // a gauge and a valve on the same side of an item, a valve on two sides: the general reader takes one at a time
+        const gauge = i => (i.kind ? /^elem\.gauge/.test(i.kind) : findInstruments(i.raw).length > 0);
+        if (verb && items.some(gauge) && items.some(i => i.kind && !gauge(i))) mixed = true;
+        const mine = items.some(i => i.kind);
+        if (!mine) { // not for this reader: up to the next item that is
+          const on = verb && take(ON), at = on && placeList(on[1].toLowerCase()); // 'a TI on T-101 and T-201': one sentence for each
+          if (at && at.length > 1 && at.every(p => typeof p.on === 'string' && !p.set && !p.tag && !p.to && !p.extra.length) && (!s || peek(() => take(MORE) && item().raw))) {
+            for (const it of items) for (const p of at) found.back.push(`${it.raw} on ${p.on}`);
+            mixed = true;
+            take(MORE);
+            continue;
+          }
+          s = start;
+          let raw = '';
+          do { raw += until(/\s*,|\s+and\s/i); const sep = peek(() => take(MORE)); if (!sep || peek(() => { take(MORE); return item().kind; })) break; take(MORE); raw += sep[0].replace(/^(?=and)/i, ' '); } while (s);
+          found.back.push(raw);
+          take(MORE);
+          continue;
+        }
+        const on = take(ON), by = !on && take(POS), at = on ? placeList(on[1].toLowerCase()) : by ? placeList(by[0].trim(), by[1] ? ' outlet' : ' inlet') : places;
+        if (!at || at.unknown) return verb && items.some(i => i.branch) ? { fail: true, unknown: at && at.unknown } : null;
+        places = at;
+        lead = items[items.length - 1];
+        // 'on V-201 and V-301 set at 5 barg' is about both
+        for (const k of ['set', 'to']) { const z = at[at.length - 1]; if ((on || by) && z[k]) for (const p of at) if (!p[k]) { p[k] = z[k]; p.toText = p.toText || z.toText; } }
+        for (const it of items) {
+          const each = it.count > 1 && it.count === at.length ? 1 : it.count;
+          at.forEach((p, i) => {
+            if (!it.kind || !(it.branch || p.line)) { if (verb && it.kind && i) mixed = true; if (it.kind || !i) found.back.push(it.raw + ' ' + (it.kind ? (typeof p.on === 'string' ? 'on ' + p.on : p.raw) : at.map(x => x.raw).filter((x, k, l) => l.indexOf(x) === k).join(' and '))); return; }
+            const relief = RELIEF.test(it.kind), o = { op: relief ? 'relief' : 'insertInline', on: p.on }, set = it.set || p.set, tag = it.tag || p.tag, more = [];
+            const name = it.kind === 'relief.psv' ? 'relief valve' : defOf(it.kind).name.toLowerCase();
+            if (it.kind !== 'relief.psv') o.kind = it.kind;
+            if (relief && set) { o.set = set; more.push(' set at ' + set); } else if (set) found.unread.push('set at ' + set.toLowerCase());
+            if (relief && p.to) { o.to = p.to; more.push(' discharging to ' + p.to.toLowerCase()); } else if (p.to && !(it.kind === 'pipe.vent' && /^ATMOS/.test(p.to))) found.unread.push(p.toText);
+            if (tag && each === 1 && at.length === 1) { o.tag = tag; more.unshift(' ' + tag); } else if (tag && !i) found.unread.push('tag ' + tag);
+            if (!i) found.unread.push(...it.extra);
+            found.unread.push(...p.extra);
+            const where = p.on.from ? `${it.branch ? '' : 'in the line '}between ${p.on.from} and ${p.on.to}` : `on ${p.line && !it.branch && !compTag(p.on) ? 'line ' : ''}${p.on}`;
+            for (let n = 0; n < each; n++) found.ops.push(Object.assign({}, o));
+            said.push(`${each > 1 ? each + ' × ' : ''}${name}${/^ [A-Z]/.test(more[0] || '') ? more.shift() : ''} ${where}${more.join('')}`);
+          });
+        }
+        if (s && !take(MORE)) { found.unread.push(until(/\s*,|\s+and\s/i)); take(MORE); }
+      }
+      if (!found.ops.length && !mixed) return null;
+      out.ops.push(...found.ops);
+      said.forEach(say);
+      return { back: found.back.map(b => (EDIT_START.test(b) || /^(?:re)?connect\b/i.test(b) ? b : 'add ' + b)), unread: found.unread.filter((x, i, l) => x && l.indexOf(x) === i) };
+    }
+
+    /** 'connect P-101 to V-101 with a gate valve and a drain': a new line, or the items go on the line that is drawn. */
+    function connect(text) {
+      const m = /^(?:please\s+)?(?:connect|join|link)\s+(.+?)\s+(?:to|into)\s+(.+?)(?:\s+(?:with|via|through)\s+(.+))?$/i.exec(text) ||
+        /^(?:please\s+)?(?:connect|join|link)\s+(.+?)\s+(?:and|with)\s+(.+?)(?:\s+(?:with|via|through)\s+(.+))?$/i.exec(text) ||
+        /^(?:please\s+)?(?:add|draw|run|route|put|install)\s+(?:an?\s+)?(?:new\s+)?(?:line|pipe|piping)\s+(?:from|between)\s+(.+?)\s+(?:to|and|into)\s+(.+?)(?:\s+with\s+(.+))?$/i.exec(text);
+      if (!m) return null;
+      const n = out.understood.length, drop = () => { out.understood.length = n; return null; };
+      // 'T-101 and T-201', 'both tanks', 'P-101 discharge'
+      const ends = w => { const l = w.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i).map(x => placesIn(clean(x), null, true)); return l.every(x => Array.isArray(x) && x.every(y => typeof y === 'string')) ? l.flat() : []; };
+      const A = ends(m[1]), B = ends(m[2]), pairs = A.length === 1 || B.length === 1 ? A.flatMap(from => B.map(to => ({ from, to }))) : [];
+      if (!pairs.length || pairs.some(p => compTag(p.from) === compTag(p.to))) return drop();
+      const o = {}, L = /^(?:an?\s+)?(?:new\s+)?(?:(DN\s*\d+|(\d[\d./]*)\s*("|''|-?inch(?:es)?|mm))\s+)?(?:process\s+)?(?:line|pipe)\b\s*(?:(?:,|and|with)\s*)*/i.exec(m[3] || '');
+      if (L && L[1]) o.size = /^DN/i.test(L[1]) ? up(L[1]).replace(/\s/g, '') : /mm/i.test(L[3]) ? 'DN' + L[2] : L[2] + '"';
+      const items = (m[3] || '').slice(L ? L[0].length : 0), at = out.ops.length, all = [];
+      for (const { from, to } of pairs) {
+        const on = { from: compTag(from), to: compTag(to) }, k = out.understood.length;
+        let ops = [], instruments = [], unread = [];
+        if (items) {
+          const text = `add ${items} between ${on.from} and ${on.to}`, add = additions(text);
+          ops = out.ops.splice(at);
+          // instruments go back as sentences; when there is nothing else, the whole of it does
+          const back = add ? add.back || [] : [text], found = back.map(b => findInstruments(b)), odd = back.filter((b, i) => !found[i].length).map(b => b.replace(/^add\s+|\s+between\s.*$/g, ''));
+          if ((add && add.fail) || odd.some(w => /\b(?:lines?|pipes?|hose|tubing)\b/i.test(w) || scanKinds(w, isInlineId).hits.length)) return drop();
+          instruments = found.flat().map(f => Object.assign({ fn: f.fn, on }, f.loop && { loop: f.loop }));
+          unread = (add ? add.unread || [] : []).concat(odd);
+        }
+        const drawn = PID.AIEdit._helpers.isConnected(doc, from, to), topology = { equipment: [], lines: [], instruments };
+        out.unread.push(...unread);
+        if (drawn && items) all.push(...ops);
+        else {
+          const line = Object.assign({ from, to }, o, ops.length && { inline: ops.map(x => Object.assign({ kind: x.kind || 'psv' }, x.tag && { tag: x.tag }, x.set && { props: { setp: x.set } })) });
+          out.understood.length = k;
+          say(`connect ${from} to ${to}${items ? ' with ' + items : ''}`);
+          out.unread.push(...ops.filter(x => x.to).map(x => 'to ' + x.to.toLowerCase()));
+          if (instruments.length) topology.lines.push(line); else all.push(Object.assign({ op: 'connect' }, line));
+        }
+        if (instruments.length) all.push({ op: 'add', topology });
+      }
+      return all;
+    }
+
+    const H = [connect];
     // delete / remove
     H.push(text => {
       const m = /^(?:please\s+)?(?:delete|remove|erase|drop|take out|get rid of)\s+(.+)$/i.exec(text);
@@ -1113,26 +1348,6 @@
       }
       return [o];
     });
-    // relief valve on equipment
-    H.push(text => {
-      const m = /^(?:please\s+)?(?:add|install|put|place|provide|fit|mount|include)\s+(?:a\s+|an\s+)?(?:new\s+)?(psv|prv|relief valve|pressure relief valve|pressure safety valve|safety valve|safety relief valve|relief device)\s+(?:on|to|for|at|onto|of)\s+(?:the\s+)?(.+)$/i.exec(text);
-      if (!m) return null;
-      let rest = m[2];
-      const o = { op: 'relief', on: null };
-      const sp = /\s*,?\s*(?:set|setting|set pressure)\s+(?:at|to|of|@|=)?\s*([\d.]+\s*[a-z%]*(?:\s*\(?g\)?)?)\s*$/i.exec(rest);
-      if (sp) { o.set = up(sp[1]).replace(/\s+/g, ' ').trim(); rest = rest.slice(0, sp.index); }
-      const dm = /\s*,?\s*(?:(?:venting|discharging|relieving|routed|going|exhausting|blowing off)\s+)?(?:to|into)\s+(?:the\s+)?(.+)$/i.exec(rest);
-      if (dm && !compTag(dm[1])) { o.to = up(clean(dm[1])).replace(/\s+HEADER$/, ' HEADER'); rest = rest.slice(0, dm.index); }
-      const sp2 = /\s*,?\s*(?:set|setting|set pressure)\s+(?:at|to|of|@|=)?\s*([\d.]+\s*[a-z%]*(?:\s*\(?g\)?)?)\s*$/i.exec(rest);
-      if (sp2 && !o.set) { o.set = up(sp2[1]).trim(); rest = rest.slice(0, sp2.index); }
-      const t = ref(clean(rest));
-      if (!t || !isEquipTag(t)) return null;
-      if (/\b(suction|discharge|inlet|outlet|line)\b/i.test(rest)) return null;
-      o.on = t;
-      if (/^prv$/i.test(m[1])) o.kind = 'prv';
-      say(`relief valve on ${t}${o.set ? ' set at ' + o.set : ''}${o.to ? ' discharging to ' + o.to.toLowerCase() : ''}`);
-      return [o];
-    });
     // set properties
     H.push(text => {
       const n = norm(text);
@@ -1176,28 +1391,6 @@
       say(`${no ? 'line ' + no : tag}: ${Object.entries(props).map(([k, v]) => (PN[k] || k) + ' ' + v).join(', ')}`);
       return [o];
     });
-    // in-line item on a numbered line or between two connected items
-    H.push(text => {
-      const m = /^(?:please\s+)?(?:add|insert|put|place|install|fit|include|provide)\s+(?:a\s+|an\s+|one\s+)?(.+?)\s+(on|in|into|onto|between)\s+(?:the\s+)?(.+)$/i.exec(text);
-      if (!m) return null;
-      const { hits } = scanKinds(m[1], isInlineId);
-      if (hits.length !== 1 || scanKinds(m[1], isEquipId).hits.length) return null;
-      const kind = hits[0].id;
-      if (/^relief\.|^elem\.gauge|^pipe\.(vent|drain)$|^elem\.sample$/.test(kind)) return null;
-      if (m[2].toLowerCase() === 'between') {
-        const b = /^(.+?)\s+and\s+(.+)$/i.exec(m[3]);
-        const A = b && ref(clean(b[1])), B = b && ref(clean(b[2]));
-        if (!A || !B) return null;
-        say(`${defOf(kind).name.toLowerCase()} in the line between ${A} and ${B}`);
-        return [{ op: 'insertInline', on: { from: A, to: B }, kind }];
-      }
-      if (!/^line\b/i.test(m[3]) && compTag(m[3])) return null;
-      const no = lineOf(m[3]);
-      if (!no) return null;
-      say(`${defOf(kind).name.toLowerCase()} on line ${no}`);
-      return [{ op: 'insertInline', on: no, kind }];
-    });
-
     function clause(text) {
       for (const h of H) {
         let r = null;
@@ -1208,7 +1401,7 @@
     }
     /** Tag-like words in a text that name nothing on the drawing ('delete E-999'). */
     const unknownTags = text => tokens(text).filter(t => !byTag.has(t.key) && !lineOf(t.raw)).map(t => up(t.raw));
-    return { out, clause, unknownTags };
+    return { out, additions, connect, clause, unknownTags };
   }
 
   /**
@@ -1222,32 +1415,52 @@
     if (!doc || !doc.components || !doc.components().some(c => c.tag)) return null;
     if (!PID.AIEdit) return null;
     const P = EditParser(doc);
-    const rest = [], missing = [];
+    const rest = [], missing = [], unread = [];
+    let other = false, split = false; // more than additions; one sentence that became several
     // ', set at 3.5 barg' belongs to the clause before it; 'set X …' after a comma / 'and' starts a new one
-    const SPLIT = /\s*(?:,\s*(?:and\s+|then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+|\s+also\s+)(?=(?:please\s+)?(?:delete|remove|erase|rename|retag|move|relocate|set(?!\s+(?:at|to|@|=)?\s*\d)|change|make|resize|convert|replace|turn|add|insert|install|put|bypass)\b)/i;
+    const SPLIT = /\s*(?:,\s*(?:and\s+|then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+|\s+also\s+)(?=(?:please\s+)?(?:delete|remove|erase|rename|retag|move|relocate|set(?!\s+(?:pressure\s+|point\s+)?(?:at|to|of|@|=)?\s*\d)|change|make|resize|convert|replace|turn|add|insert|install|put|bypass|connect)\b)/i;
+    const BOTH = /\bon\s+both\s+sides\s+of\s+(?:the\s+)?([A-Z]{1,4}-?\d{2,5}[A-Z]?)\b/gi;
+    const TWO = /\b(suction|discharge|inlet|outlet)\s+and\s+(?:the\s+)?(suction|discharge|inlet|outlet)\s+of\s+(?:the\s+)?([A-Z]{1,4}-?\d{2,5}[A-Z]?)\b/gi;
     for (const s of sentences(text)) {
-      for (const part0 of s.split(SPLIT)) {
+      for (const part0 of s.replace(TWO, '$3 $1 and $3 $2').replace(BOTH, 'on $1 inlet and $1 outlet').split(SPLIT)) {
         const part = part0.trim().replace(/^(?:and|also|then|plus)\s+/i, '');
         if (!part) continue;
-        if (!(EDIT_START.test(part) || /\b(?:should|must) be\b/i.test(part)) || !P.clause(part)) {
+        const line = P.connect(part); // before the items of 'add a line from … to … with …' are read as additions
+        if (line) { P.out.ops.push(...line); other = true; split = split || !line.length; continue; }
+        const add = P.additions(part);
+        if (add) {
+          if (add.unknown) missing.push(add.unknown); else if (add.fail) unread.push(part);
+          for (const b of add.back || []) if (P.clause(b)) other = true; else rest.push(b);
+          unread.push(...add.unread || []);
+          split = split || (add.back || []).length > 1;
+          continue;
+        }
+        if ((EDIT_START.test(part) || /\b(?:should|must) be\b/i.test(part)) && P.clause(part)) other = true;
+        else {
           // 'delete E-999': an edit verb about a tag that is not on the drawing
           if (/^(?:please\s+)?(?:delete|remove|erase|rename|retag|move|relocate|bypass)\b/i.test(part)) {
             const miss = P.unknownTags(part);
-            if (miss.length) { missing.push(...miss); continue; }
+            if (miss.length) { missing.push(...miss); other = true; continue; }
           }
           rest.push(part);
         }
       }
     }
-    if (!P.out.ops.length && !missing.length) return null;
-    const res = { mode: 'edit', topology: null, ops: P.out.ops, understood: P.out.understood, unrecognised: [] };
+    if (!P.out.ops.length && !missing.length && !split) return null;
+    const res = { mode: 'edit', topology: null, ops: P.out.ops, understood: P.out.understood, unrecognised: unread.concat(P.out.unread) };
     if (missing.length) res.missing = Array.from(new Set(missing));
     if (rest.length) {
       const r = parse(rest.join('. '), { doc, edits: false });
       const t = r && r.topology;
       const n = t ? t.equipment.length + t.lines.length + t.instruments.length + (t.offPage || []).length + (t.edits || []).length : 0;
+      // the text describes a new process: what it adds belongs to that one, not to the open drawing
+      if (r && r.mode === 'replace' && !other && t.equipment.length > 1 && t.lines.length) return null;
       if (r && r.mode === 'append' && n) {
         res.ops.push({ op: 'add', topology: t });
+        res.understood.push(...r.understood);
+        res.unrecognised.push(...r.unrecognised);
+      } else if (r && r.mode === 'edit') { // valves on the branch of a parallel pump
+        res.ops.push(...r.ops);
         res.understood.push(...r.understood);
         res.unrecognised.push(...r.unrecognised);
       } else res.unrecognised.push(...rest);

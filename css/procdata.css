@@ -276,7 +276,5 @@
 .pd-ov-key i { width: 16px; height: 5px; border-radius: 3px; background: #94a3b8; }
 .pd-ov-key i.ok { background: #16a34a; } .pd-ov-key i.info { background: #2563eb; } .pd-ov-key i.warn { background: #d97706; } .pd-ov-key i.err { background: #dc2626; }
 
-/* sheet blocks: keep the paper look in both themes */
-.item-block .block-streamtable, .item-block .block-streamflag { color: #000; }
 .pd-actions.pd-pp-acts { padding: 6px 0 0; gap: 5px; }
 .pd-ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

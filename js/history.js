@@ -608,19 +608,19 @@
     const sh = doc.sheet;
     let box = { x: 0, y: 0, w: sh.width, h: sh.height };
     let b = null;
-    try { b = doc.bounds(); } catch (e) { b = null; }
+    try { b = PID.LayerLib.visibleBounds(doc); } catch (e) { b = null; }
     if (b && !(b.x >= 0 && b.y >= 0 && b.x + b.w <= sh.width && b.y + b.h <= sh.height)) box = PID.Geom.unionBox(box, PID.Geom.expandBox(b, 10));
     return box;
   }
 
-  /** <svg> element of a whole document (sheet frame + items, white paper), the same picture the SVG export makes.
+  /** <svg> element of a whole document (sheet frame + items, white paper): the SVG export with every layer that is shown.
    *  opts: {doc: silent Doc to reuse}. Returns {svg, doc, box} (box = world rect of the viewBox). */
   function renderDocSVG(docJSON, opts = {}) {
     const doc = opts.doc || (docJSON instanceof PID.Doc ? docJSON : new PID.Doc(docJSON, { silent: true }));
     const box = previewBox(doc);
     let svg = null;
     if (PID.Export && typeof PID.Export.buildSVG === 'function') {
-      try { svg = PID.Export.buildSVG(doc.toJSON(), { area: box, background: '#ffffff' }).svg; } catch (e) {
+      try { svg = PID.Export.buildSVG(doc.toJSON(), { area: box, background: '#ffffff', screen: true }).svg; } catch (e) {
         console.warn('[PID.History] Export.buildSVG failed, using the built-in renderer:', e);
         svg = null;
       }
@@ -649,7 +649,7 @@
     host.appendChild(svg);
     try {
       if (PID.Sheet && typeof PID.Sheet.render === 'function') {
-        try { PID.Sheet.render(doc, gs, { shadow: false, export: true, paper: true }); } catch (e) {
+        try { PID.Sheet.render(doc, gs, { shadow: false, export: true, paper: true, screen: true }); } catch (e) {
           console.warn('[PID.History] sheet preview failed:', e);
           gs.textContent = '';
         }
@@ -658,7 +658,7 @@
         // minimal sheet frame when sheet.js is not available
         gs.appendChild(PID.svg('rect', { x: 10, y: 10, width: Math.max(0, sh.width - 20), height: Math.max(0, sh.height - 20), fill: 'none', stroke: '#000000', 'stroke-width': 1.2 }));
       }
-      try { PID.Render.renderStatic(doc, gi, { jumps: doc.settings.lineJumps !== 'none' }); } catch (e) { console.warn('[PID.History] preview render failed:', e); }
+      try { PID.Render.renderStatic(doc, gi, { jumps: doc.settings.lineJumps !== 'none', screen: true }); } catch (e) { console.warn('[PID.History] preview render failed:', e); }
     } finally {
       svg.remove();
     }
@@ -1075,7 +1075,14 @@
     if (!v || !v.doc) { toast('That version could not be found. It may have been deleted.', 'error'); return null; }
     return v;
   }
-  const drawingSig = json => { try { const d = PID.Model.migrate(json); return JSON.stringify([d.items, d.sheet, d.settings]); } catch (e) { return ''; } };
+  /** What a version holds, sheet by sheet. Which of the sheets is open does not count. */
+  const drawingSig = json => {
+    try {
+      const d = PID.Model.migrate(json), s = d.sheets && Array.isArray(d.sheets.list) && d.sheets.list.length > 1 ? d.sheets : null;
+      const sheets = s ? s.list.map(e => (e.id === s.active ? [e.name, d.items, d.sheet] : [e.name, e.items, e.sheet])) : [d.items, d.sheet];
+      return JSON.stringify([sheets, d.settings]);
+    } catch (e) { return ''; }
+  };
 
   /** Restore a version (asks first unless opts.confirm === false). The current drawing is kept as an automatic
    *  version 'Before restore' and the restore itself is an undoable step. Resolves true when restored. */
