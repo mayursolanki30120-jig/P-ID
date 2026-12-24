@@ -1493,8 +1493,15 @@
       ]));
     }
 
+    /* nozzles: flange + NB size on the symbol's own nozzles, and extra nozzles placed on the outline */
+    if (def0.equipment) parts.push(nozzleSection(d, id, cur, upd));
+
+    /* ball valve sizing */
+    const ball = !!(PID.ValveData && PID.ValveData.isBall(def0));
+    if (ball) parts.push(ballValveSection(d, cur, def0, prop, updProps));
+
     /* remaining symbol fields */
-    const skip = new Set((def0.instrument ? INSTRUMENT_KEYS : []).concat(def0.equipment ? EQUIPMENT_KEYS.concat(['capacity', 'floor', 'lining']) : []));
+    const skip = new Set((ball ? ['size'] : []).concat(def0.instrument ? INSTRUMENT_KEYS : []).concat(def0.equipment ? EQUIPMENT_KEYS.concat(['capacity', 'floor', 'lining']) : []));
     const extra = (def0.fields || []).filter(f => f && f.key && !skip.has(f.key));
     if (extra.length) parts.push(section('fields', 'Symbol properties', extra.map(f => fieldRow(f, k => prop(k, f), (k, v) => updProps({ [k]: v })))));
 
@@ -1536,6 +1543,48 @@
     /* connections */
     if ((def0.ports || []).length) parts.push(section('connections', 'Connections', connectionsBox(d, id), { count: def0.ports.length }));
     return parts;
+  }
+
+  /** Ball valve sizing: selection data + the standard dimensions that follow from it (js/valvedata.js). */
+  function ballValveSection(d, cur, def0, prop, updProps) {
+    const VD = PID.ValveData;
+    const txt = (key, label, ph, list) => {
+      const inp = textInput({ key: `prop:${key}`, label: `Edit ${label.toLowerCase()}`, aria: label, placeholder: ph, get: () => prop(key), set: v => updProps({ [key]: v }) });
+      const dl = el('datalist', { id: nextId() }, list.map(v => el('option', { value: v })));
+      inp.setAttribute('list', dl.id);
+      return row(label, [inp, dl]);
+    };
+    const sel = (key, label, tip) => row(label, selectInput({ key: `prop:${key}`, label: `Edit ${label.toLowerCase()}`, options: VD.OPTIONS[key], get: () => prop(key) || '', set: v => updProps({ [key]: v }) }), { tip });
+    const from = el('div', { class: 'pp-hint' });
+    const table = el('dl', { class: 'pp-vd' });
+    const notes = el('div', { class: 'pp-hint' });
+    let sig = null;
+    bind({
+      sync() {
+        const it = cur();
+        if (!it) return;
+        const s = VD.sizeOf(d, it), r = VD.results(VD.parseDN(s.text), it.props);
+        const k = JSON.stringify([s, r]);
+        if (k === sig) return;
+        sig = k;
+        from.hidden = !s.text || s.from === 'valve';
+        from.textContent = `Using ${s.text} from the ${s.from}. Type a size to change it for this valve.`;
+        table.replaceChildren(...r.rows.map(q => el('div', null, el('dt', null, q.label), el('dd', { class: 'mono' }, q.value))));
+        table.hidden = !r.rows.length;
+        notes.replaceChildren(...r.notes.map(n => el('div', null, n)));
+      },
+    }).sync();
+    return section('ballvalve', 'Ball valve sizing', [
+      txt('size', 'Size', 'e.g. 25NB', VD.SIZES.map(n => `${n}NB`)), from,
+      sel('bore', 'Bore'), sel('vclass', 'Pressure class', 'ASME pressure class'), sel('ends', 'End connection'), sel('construction', 'Construction'),
+      txt('material', 'Body MOC', 'e.g. SS316', PID.Model.MOC_OPTIONS), txt('ballMoc', 'Ball / stem', 'e.g. SS316', VD.TRIM), txt('seat', 'Seat', 'e.g. PTFE', VD.SEATS),
+      def0.category === 'Actuated Valves' ? null : sel('actuator', 'Operation'),
+      row('Flow rate', numberInput({
+        key: 'prop:flow', label: 'Edit flow rate', aria: 'Flow rate', unit: 'm³/h', min: 0, step: 1, decimals: 3, allowEmpty: true,
+        get: () => { const v = prop('flow'); return v === '' || v === null || v === undefined || !isFinite(+v) ? null : +v; }, set: v => updProps({ flow: v === null || v === undefined ? '' : v }),
+      }), { tip: 'Actual flow through the valve; gives the velocity in the bore' }),
+      table, notes,
+    ]);
   }
 
   /** Field row for a symbol field definition (text | number | select | checkbox | textarea | color). */
@@ -1624,6 +1673,632 @@
   }
 
   /* ================================================================================================================
+   * Nozzles & flanges (component panel)
+   * ============================================================================================================== */
+
+  const NB_SIZES = ['15NB', '20NB', '25NB', '40NB', '50NB', '65NB', '80NB', '100NB', '150NB', '200NB', '250NB', '300NB'];
+  const nzLabel = id => String(id).replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
+
+  /** The detailed jacketed reactor (and copies of it) is placed with these headers. */
+  const DEFAULT_HEADERS = ['top1', 'top2', 'top3'];
+  function hasDefaultHeaders(def) {
+    const base = def && (def.custom ? PID.Symbols.baseOf(def) : def);
+    return !!base && base.id === 'reactor.jacketed' && DEFAULT_HEADERS.every(k => (def.ports || []).some(p => p.id === k));
+  }
+  function dressReactor(id) {
+    const d = doc(), it = d && d.get(id);
+    if (!it || !hasDefaultHeaders(d.symbolDef(it)) || d.connectedPipes(id).length) return false;
+    const api = {};
+    inScope([], () => nozzleSection(d, id, () => d.get(id), patch => d.update(id, patch), api));
+    return api.addHeaders(DEFAULT_HEADERS);
+  }
+
+  function nozzleSection(d, id, cur, upd, api) {
+    const list = el('div', { class: 'pp-nz-list' });
+    const sizes = el('datalist', { id: nextId() }, NB_SIZES.map(v => el('option', { value: v })));
+    const nozzles = () => (Array.isArray(cur().nozzles) ? cur().nozzles.map(n => Object.assign({}, n)) : []);
+    const save = (label, arr) => act(label, () => upd({ nozzles: arr }));
+    const procPorts = () => (d.symbolDef(cur()).ports || []).filter(p => p.kind !== 'signal' && p.id !== 'power');
+    const nextNo = arr => { let i = 1; const used = new Set(arr.map(n => n.id)); while (used.has('N' + i)) i++; return 'N' + i; };
+
+    /** Set size / flange of a nozzle; a built-in one is added to item.nozzles on first edit, removed when cleared. */
+    function setNz(key, patch, label) {
+      const arr = nozzles();
+      let n = arr.find(x => x.id === key || (x.port && x.port === key));
+      if (!n) { n = { id: 'p:' + key, port: key, size: '', flange: false }; arr.push(n); }
+      Object.assign(n, patch);
+      const keep = arr.filter(x => !x.port || x.header || String(x.size || '').trim() || x.flange !== false);
+      save(label, keep);
+    }
+    function sizeInput(key, value, label, onSize) {
+      const inp = el('input', { class: 'input mono pp-nz-size', type: 'text', value: value || '', placeholder: 'size', list: sizes.id, spellcheck: 'false', 'aria-label': `Size of nozzle ${label}` });
+      inp.addEventListener('change', () => {
+        let v = inp.value.trim().toUpperCase();
+        if (/^\d+(\s*[xX]\s*\d+)?$/.test(v)) v += 'NB';   // 25 -> 25NB
+        if (onSize) onSize(v); else setNz(key, { size: v }, 'Nozzle size');
+      });
+      return inp;
+    }
+    function flangeBox(key, on, label, onFlange) {
+      const cb = el('input', { type: 'checkbox', 'aria-label': `Flange on nozzle ${label}`, title: 'Flange' });
+      cb.checked = !!on;
+      cb.addEventListener('change', () => { if (onFlange) onFlange(cb.checked); else setNz(key, { flange: cb.checked }, cb.checked ? 'Add flange' : 'Remove flange'); });
+      return el('label', { class: 'pp-nz-fl', title: 'Flanged' }, cb, el('span', null, 'Flange'));
+    }
+
+    /* header (manifold): several flanges on one nozzle */
+    const keyOf = n => n.port || n.id;
+    const attached = port => d.connectedPipes(id).filter(p => (p.from && p.from.item === id && p.from.port === port) || (p.to && p.to.item === id && p.to.port === port));
+    /** Move the lines on one connection to another; to = null leaves them with an open end. */
+    function repipe(from, to) {
+      for (const p of attached(from)) {
+        const patch = {};
+        for (const e of ['from', 'to']) if (p[e] && p[e].item === id && p[e].port === from) patch[e] = to ? { item: id, port: to } : null;
+        d.update(p.id, patch);
+      }
+    }
+    /** Run fn (changes nozzles / headers), then move the valves and hoppers standing on a connection along with it. */
+    function carrying(fn) {
+      const portAt = e => PID.Symbols.portsWorld(cur(), d.symbolDef(cur())).find(p => p.id === e.port);
+      const endOf = p => (p.from && p.from.item === id ? p.from : p.to && p.to.item === id ? p.to : null);
+      const was = new Map();
+      for (const p of d.connectedPipes(id)) { const e = endOf(p), w = e && portAt(e); if (w) was.set(p.id, w); }
+      fn();
+      const moved = new Set([id]);
+      for (const [pid, w0] of was) {
+        const p = d.get(pid), e = p && endOf(p), w1 = e && portAt(e);
+        if (!w1) continue;
+        const dx = w1.x - w0.x, dy = w1.y - w0.y;
+        if (Math.abs(dx) + Math.abs(dy) < 0.01) continue;
+        // everything in line on this connection, up to other equipment (a hopper counts as standing on it)
+        const chain = new Set(), queue = [p], lines = new Set();
+        let ok = true;
+        while (queue.length && ok) {
+          const q = queue.pop();
+          if (lines.has(q.id)) continue;
+          lines.add(q.id);
+          for (const z of [q.from, q.to]) {
+            if (!z || z.item === id || chain.has(z.item)) continue;
+            const c = d.get(z.item);
+            if (!c || c.type !== 'component') { ok = false; break; }
+            const cd = d.symbolDef(c), base = PID.Symbols.baseOf(cd) || cd;
+            const along = w0.dir === 'N' || w0.dir === 'S' ? Math.abs(c.x - w0.x) : Math.abs(c.y - w0.y);
+            if ((cd.equipment && base.id !== 'bin.hopper') || PID.isLocked(c, d) || along > 20 || chain.size > 7) { ok = false; break; }
+            chain.add(c.id);
+            queue.push(...d.connectedPipes(c.id));
+          }
+        }
+        // the end of a header that changed sides points the other way: turn what stands on it round
+        const turned = { N: 'S', S: 'N', E: 'W', W: 'E' }[w0.dir] === w1.dir;
+        if (ok) for (const c of chain) if (!moved.has(c)) {
+          const it = d.get(c);
+          d.update(c, turned
+            ? { x: PID.round(w1.x - (it.x - w0.x), 0.01), y: PID.round(w1.y - (it.y - w0.y), 0.01), rot: ((+it.rot || 0) + 180) % 360 }
+            : { x: PID.round(it.x + dx, 0.01), y: PID.round(it.y + dy, 0.01) });
+          moved.add(c);
+        }
+      }
+      follow([...moved]);
+    }
+    const newBranch = (n, size) => { let i = 1; const used = new Set(((n.header || {}).branches || []).map(b => b.id)); while (used.has(`${keyOf(n)}-${i}`)) i++; return { id: `${keyOf(n)}-${i}`, size: size || '', flange: true }; };
+    /** Move headers apart when they overlap (always, unless onlyIfClash). Returns false when there is no room. */
+    function layoutHeaders(onlyIfClash) {
+      const HL = PID.HeaderLayout;
+      if (!HL || (onlyIfClash && !HL.clash(d, id))) return true;
+      const r = HL.plan(d, id);
+      if (r.changed) carrying(() => upd({ nozzles: r.nozzles }));
+      HL.placeTags(d, id);
+      return r.ok;
+    }
+    const OUT = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
+    /** Connect loose fittings (valve, gauge …) left right in front of a free header flange. Returns their number. */
+    function connectLoose() {
+      const S = PID.Symbols, pairs = [];
+      const free = S.portsWorld(cur(), d.symbolDef(cur()), { all: true }).filter(p => p.header && !attached(p.id).length);
+      for (const c of d.components()) {
+        const cd = d.symbolDef(c);
+        if (c.id === id || cd.equipment || PID.isLocked(c, d)) continue;
+        const pipes = d.connectedPipes(c.id);
+        // loose = nothing connected but, at most, a short line with an open end
+        if (pipes.length > 1 || pipes.some(p => p.from && p.to)) continue;
+        for (const q of S.portsWorld(c, cd)) for (const b of free) {
+          const v = OUT[b.dir], w = OUT[q.dir];
+          if (!v || !w || v[0] + w[0] || v[1] + w[1]) continue;
+          if (pipes.length && ![pipes[0].from, pipes[0].to].some(e => e && e.item === c.id && e.port === q.id)) continue;
+          const dx = q.x - b.x, dy = q.y - b.y, off = dx * v[0] + dy * v[1], aside = Math.abs(dx * v[1]) + Math.abs(dy * v[0]);
+          if (aside > 14 || off < -14 || off > 40) continue;
+          // a line drawn between them without being connected to either is used for the connection
+          const near = (pt, t) => Math.hypot(pt[0] - t.x, pt[1] - t.y) <= 14;
+          const stray = pipes[0] || d.pipes().find(p => !p.from && !p.to && p.points.length && [[0, -1], [-1, 0]].some(([i, j]) => near(p.points.at(i), q) && near(p.points.at(j), b)));
+          pairs.push({ c: c.id, q, b, dist: Math.hypot(dx, dy), pipe: stray });
+        }
+      }
+      const done = new Set(), used = new Set();
+      for (const m of pairs.sort((x, y) => x.dist - y.dist)) {
+        if (done.has(m.c) || done.has(m.b.id)) continue;
+        done.add(m.c); done.add(m.b.id);
+        const v = OUT[m.b.dir], c = d.get(m.c), to = { item: id, port: m.b.id }, end = { x: m.b.x + v[0] * 10, y: m.b.y + v[1] * 10 };
+        d.update(m.c, { x: PID.round(c.x + end.x - m.q.x, 0.01), y: PID.round(c.y + end.y - m.q.y, 0.01) });
+        const line = { points: [[end.x, end.y], [m.b.x, m.b.y]], from: { item: m.c, port: m.q.id }, to };
+        if (m.pipe && !used.has(m.pipe.id)) { d.update(m.pipe.id, line); used.add(m.pipe.id); }
+        else d.addNew(Object.assign({ type: 'pipe', lineType: 'processMinor', arrow: 'none' }, line));
+      }
+      return done.size / 2;
+    }
+    /** Fittings pushed into each other on a connection (their line loops back): move the outer ones out. */
+    function openOverlaps() {
+      const S = PID.Symbols, portOf = e => S.port(d.get(e.item), e.port, d.symbolDef(d.get(e.item)));
+      for (const b of S.portsWorld(cur(), d.symbolDef(cur()))) {
+        const v = OUT[b.dir];
+        if (!v) continue;
+        const inLine = PID.HeaderLayout.standing(d, id, b.id), seen = new Set([id]);
+        const step = item => {
+          for (const p of d.connectedPipes(item)) {
+            const near = p.from && p.from.item === item ? p.from : p.to, far = near === p.from ? p.to : p.from;
+            if (!near || !far || seen.has(far.item) || !inLine.has(far.item) || (item === id && near.port !== b.id)) continue;
+            seen.add(far.item);
+            const q = portOf(near), r = portOf(far), gap = (r.x - q.x) * v[0] + (r.y - q.y) * v[1];
+            const aside = Math.abs((r.x - q.x) * v[1]) + Math.abs((r.y - q.y) * v[0]);
+            if (gap < 0 && gap > -30 && aside < 1) {
+              const m = 6 - gap, rest = [far.item];
+              for (let i = 0; i < rest.length; i++) for (const z of d.connectedPipes(rest[i])) for (const e of [z.from, z.to]) if (e && inLine.has(e.item) && !seen.has(e.item) && !rest.includes(e.item)) rest.push(e.item);
+              for (const c of rest) { const it = d.get(c); d.update(c, { x: PID.round(it.x + v[0] * m, 0.01), y: PID.round(it.y + v[1] * m, 0.01) }); }
+              const ends = [[q.x, q.y], [r.x + v[0] * m, r.y + v[1] * m]];
+              d.update(p.id, { points: near === p.from ? ends : ends.reverse() });
+              follow(rest);
+            }
+            step(far.item);
+          }
+        };
+        step(id);
+      }
+    }
+    /** Added header nozzles standing nearly on top of a neighbour move along the outline to the closest free spot;
+     *  their flanges stay in the same row. Null when nothing is crowded. */
+    function spreadCrowded() {
+      const S = PID.Symbols, def = d.symbolDef(cur()), arr = nozzles(), pts = bodyPoints(id), GAP = 14;
+      if (!pts) return null;
+      const vert = g => g.dir === 'N' || g.dir === 'S', along = g => (vert(g) ? g.px : g.py);
+      const others = n => arr.filter(x => x !== n && !x.port).map(x => S.nozzleGeom(x, def))
+        .concat((def.ports || []).filter(p => p.kind !== 'signal').map(p => ({ px: +p.x, py: +p.y, dir: p.dir })));
+      let moved = false;
+      for (const n of arr) {
+        const g = !n.port && n.header && S.nozzleGeom(n, def);
+        if (!g) continue;
+        const same = others(n).filter(q => q.dir === g.dir).map(along), c0 = along(g);
+        const room = c => Math.min(...same.map(v => Math.abs(v - c)));
+        if (!same.length || room(c0) >= 10) continue;
+        const V = vert(g), out = g.dir === 'S' || g.dir === 'E' ? 1 : -1, port = V ? g.py : g.px;
+        const blocked = c => (pts.parts || []).some(b => (V ? c > b.x - 5 && c < b.x + b.width + 5 : c > b.y - 5 && c < b.y + b.height + 5));
+        let best = null;
+        for (let c = c0 - 25; c <= c0 + 25; c += 0.5) {
+          const on = pts.filter(q => Math.abs((V ? q.x : q.y) - c) <= 0.6).map(q => (V ? q.y : q.x) * out);
+          if (!on.length || blocked(c)) continue;
+          const e = Math.max(...on) * out, len = (port - e) * out;
+          if (len < 6 || len > 60) continue;
+          const score = Math.min(room(c), GAP) * 10 - Math.abs(c - c0);
+          if (!best || score > best.score) best = { score, c, e, len };
+        }
+        if (!best || best.c === c0) continue;
+        n[V ? 'x' : 'y'] = PID.round(best.c, 0.1); n[V ? 'y' : 'x'] = PID.round(best.e, 0.1); n.len = PID.round(best.len, 0.1);
+        moved = true;
+      }
+      return moved ? arr : null;
+    }
+    /** "Arrange headers": spread crowded nozzles, connect loose fittings, then place all headers clear of each other. */
+    function tidyHeaders() {
+      let joined = 0, ok = true;
+      act('Arrange headers', () => {
+        joined = connectLoose();
+        openOverlaps();
+        const arr = spreadCrowded();
+        if (arr) carrying(() => upd({ nozzles: arr }));
+        ok = layoutHeaders(false);
+      });
+      UI.toast(ok ? `Headers arranged${joined ? ` · ${joined} loose fitting${joined > 1 ? 's' : ''} connected` : ''}` : 'Not enough room for all headers. Move this equipment away from its neighbours or the sheet edge, then try again.', { type: ok ? 'success' : 'warn' });
+    }
+    /** keepClear: afterwards move headers apart if this made them overlap. */
+    function editHeader(key, label, fn, after, keepClear) {
+      const arr = nozzles().map(n => (n.header ? Object.assign(n, { header: PID.clone(n.header) }) : n));
+      const n = arr.find(x => keyOf(x) === key);
+      if (!n) return;
+      act(label, () => { carrying(() => { fn(n); upd({ nozzles: arr }); if (after) after(n); }); if (keepClear) layoutHeaders(true); });
+    }
+    /** style: 'plant' = one-sided header with valves, gauge and PSV as on a plant P&ID; 'side' = the same line without
+     *  fittings; 'center' = cross pipe centred over the nozzle. */
+    function addHeader(key, count, style, bare) {
+      const arr = nozzles(), plant = style === 'plant', S0 = PID.Symbols;
+      let n = arr.find(x => keyOf(x) === key);
+      if (!n) { n = { id: 'p:' + key, port: key, size: '', flange: true }; arr.push(n); }
+      if (n.header) return;
+      const old = n.size;
+      if (plant && !old) n.size = '100NB';
+      n.header = { height: 10, spacing: plant ? 26 : 20, branches: [] };
+      for (let i = 0; i < count; i++) n.header.branches.push(newBranch(n, plant ? '25NB' : i === 0 ? old : ''));
+      if (style !== 'center') n.header.end = { id: `${key}-E`, size: plant ? '50NB' : '', flange: true };
+      // height that clears whatever stands on the neighbouring nozzles; one-sided headers take the side with more room
+      const it = cur(), def = d.symbolDef(it), inv = PID.Geom.invert(PID.Geom.itemMatrix(it, def));
+      const own = new Set([id]);
+      const walk = pipes => pipes.forEach(p => [p.from, p.to].forEach(e => { if (e && !own.has(e.item) && (d.get(e.item) || {}).type === 'component') { own.add(e.item); if (own.size < 9) walk(d.connectedPipes(e.item)); } }));
+      walk(attached(key));
+      const boxes = d.components().filter(c => !own.has(c.id)).map(c => {
+        const b = S0.bboxWorld(c, d.symbolDef(c));
+        return [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]].map(q => PID.Geom.apply(inv, q[0], q[1]));
+      }).concat((def.ports || []).filter(p => p.id !== key).map(p => [p]), arr.filter(x => !x.port && x !== n).map(x => { const g = S0.nozzleGeom(x, def); return [{ x: g.px, y: g.py }]; }));
+      const heightFor = side => {
+        n.header.side = side;
+        const H = S0.headerGeom(n, def), pad = plant ? 30 : 8, lo = Math.min(H.a, H.z) - pad, hi = Math.max(H.a, H.z) + pad;
+        let need = side === 'center' ? 10 : 24;
+        for (const pts of boxes) {
+          const u = pts.map(q => (q.x - H.g.px) * H.ux + (q.y - H.g.py) * H.uy), v = pts.map(q => (q.x - H.g.px) * H.g.dx + (q.y - H.g.py) * H.g.dy);
+          if (Math.max(...u) < lo || Math.min(...u) > hi || Math.max(...v) < -2 || Math.min(...v) > need + 40) continue;
+          need = Math.max(need, Math.max(...v) + 10);
+        }
+        return Math.min(120, Math.round(need));
+      };
+      if (style === 'center') n.header.height = heightFor('center');
+      else {
+        const g = S0.nozzleGeom(n, def), out = (Math.abs(g.dy) ? g.px < def.w / 2 : g.py < def.h / 2) ? 'left' : 'right', other = out === 'left' ? 'right' : 'left';
+        const h1 = heightFor(out), h2 = heightFor(other);
+        n.header.side = h2 < h1 - 30 ? other : out;
+        n.header.height = n.header.side === out ? h1 : h2;
+      }
+      const build = () => {
+        carrying(() => { upd({ nozzles: arr }); repipe(key, n.header.branches[0].id); });
+        if (plant) dressHeader(n);
+      };
+      if (bare) build();                 // part of a bigger step, which does the layout itself
+      else act('Add header', () => { build(); layoutHeaders(true); });
+    }
+    /** Fittings on a plant-style header: valves, a valve with pressure gauge, a safety valve, and a valve at the end. */
+    function dressHeader(n) {
+      const it = cur(), def = d.symbolDef(it), k = n.header.branches.length, sc = PID.clamp((+it.scale || 1) * 0.5, 0.25, 4);
+      const V = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
+      const ROT = { gauge: { N: 0, E: 90, S: 180, W: 270 }, valve: { E: 0, S: 90, W: 180, N: 270 } };
+      /** Add a symbol whose port sits `gap` beyond `from`, piped to it. Returns the item id. */
+      const put = (symbol, portId, from, conn, gap, rot, arrow) => {
+        const v = V[from.dir] || V.N;
+        const sd = PID.Symbols.get(symbol);
+        const c = d.addNew({ type: 'component', symbol, x: 0, y: 0, rot, scale: sc, showTag: sd.showTag });
+        const cid = c && c.id ? c.id : c;
+        const p = PID.Symbols.port(d.get(cid), portId, sd);
+        d.update(cid, { x: PID.round(from.x + v[0] * gap - p.x, 0.01), y: PID.round(from.y + v[1] * gap - p.y, 0.01) });
+        const q = PID.Symbols.port(d.get(cid), portId, sd);
+        d.addNew({ type: 'pipe', lineType: 'processMinor', points: [[q.x, q.y], [from.x, from.y]], from: { item: cid, port: portId }, to: conn, arrow });
+        return cid;
+      };
+      const conns = PID.Symbols.headerConns(n);
+      for (let i = 0; i < conns.length; i++) {
+        const b = conns[i];
+        if (attached(b.id).length) continue;                       // the valve that was on the nozzle already
+        const w = PID.Symbols.port(it, b.id, def), at = { item: id, port: b.id };
+        if (!w) continue;
+        const right = n.header.side === 'right', j = right ? k - 1 - i : i;      // counted towards the nozzle
+        const isEnd = i >= k, psv = !isEnd && k >= 3 && j === k - 1, gauge = !isEnd && k >= 4 && j === k - 2;
+        if (psv) { d.update(put('relief.psv', 'in', w, at, 12, ROT.gauge[w.dir] || 0, 'none'), { labelPos: right ? 'left' : 'right' }); continue; }
+        const v = put('valve.ball', 'in', w, at, isEnd ? 4 : 10, ROT.valve[w.dir] || 0, isEnd || gauge ? 'none' : 'end');
+        if (gauge) {
+          const o = PID.Symbols.port(d.get(v), 'out', PID.Symbols.get('valve.ball'));
+          d.update(put('elem.gauge.pressure', 'proc', o, { item: v, port: 'out' }, 6, ROT.gauge[w.dir] || 0, 'none'), { labelPos: right ? 'right' : 'left' });
+        }
+      }
+    }
+    function headerRows(n) {
+      const key = keyOf(n), h = n.header, out = [];
+      const br = (b, label, patch) => editHeader(key, label, x => Object.assign(PID.Symbols.headerConns(x).find(q => q.id === b.id), patch));
+      for (const b of PID.Symbols.headerConns(n)) {
+        const isEnd = b === h.end;
+        const del = el('button', { type: 'button', class: 'icon-btn sm danger', title: `Remove flange ${b.id}`, html: iconHTML('trash', 13) });
+        del.addEventListener('click', () => (isEnd ? editHeader(key, 'Remove end flange', x => { delete x.header.end; }, () => repipe(b.id, null)) : h.branches.length > 1
+          ? editHeader(key, 'Remove header flange', x => { x.header.branches = x.header.branches.filter(q => q.id !== b.id); }, () => repipe(b.id, null))
+          : removeHeader(key)));
+        out.push(el('div', { class: 'pp-nz-row branch' },
+          el('span', { class: 'pp-nz-name', title: `Flange ${b.id} on the header` }, isEnd ? '↳ End' : `↳ No. ${b.id.slice(key.length + 1)}`),
+          sizeInput(b.id, b.size, b.id, v => br(b, 'Header flange size', { size: v })), flangeBox(b.id, b.flange !== false, b.id, v => br(b, v ? 'Add flange' : 'Remove flange', { flange: v })), el('span'), del));
+      }
+      const numIn = (k, label, min, max) => {
+        const inp = el('input', { class: 'input mono pp-nz-size', type: 'number', min, max, step: 1, value: h[k], 'aria-label': `Header ${label.toLowerCase()}` });
+        inp.addEventListener('change', () => { const v = PID.clamp(+inp.value || min, min, max); editHeader(key, `Header ${label.toLowerCase()}`, x => { x.header[k] = v; }); });
+        return el('label', { class: 'pp-nz-hnum' }, label, inp);
+      };
+      const more = el('button', { type: 'button', class: 'btn btn-sm', title: 'One more flange on this header' }, '+ Flange');
+      more.addEventListener('click', () => editHeader(key, 'Add header flange', x => { x.header.branches.push(newBranch(x)); }, null, true));
+      const rm = el('button', { type: 'button', class: 'btn btn-sm', title: 'Back to a single flange' }, 'Remove header');
+      rm.addEventListener('click', () => removeHeader(key));
+      const sideSel = el('select', { class: 'input pp-nz-dir', 'aria-label': 'Header runs to' }, [['left', 'Runs left'], ['center', 'Centred'], ['right', 'Runs right']].map(([v, t]) => el('option', { value: v, selected: v === (h.side || 'center') || null }, t)));
+      sideSel.addEventListener('change', () => editHeader(key, 'Header side', x => { if (sideSel.value === 'center') delete x.header.side; else x.header.side = sideSel.value; }));
+      const endBtn = h.end ? null : el('button', { type: 'button', class: 'btn btn-sm', title: 'Connection at the end of the header' }, '+ End flange');
+      if (endBtn) endBtn.addEventListener('click', () => editHeader(key, 'Add end flange', x => { x.header.end = { id: `${key}-E`, size: '', flange: true }; }, null, true));
+      out.push(el('div', { class: 'pp-nz-hdr' }, numIn('height', 'Height', 6, 300), numIn('spacing', 'Spacing', 8, 60), sideSel, more, endBtn, rm));
+      return out;
+    }
+    function removeHeader(key) {
+      const n = nozzles().find(x => keyOf(x) === key);
+      if (!n || !n.header) return;
+      const ids = PID.Symbols.headerConns(n).map(b => b.id), first = ids.find(b => attached(b).length);
+      editHeader(key, 'Remove header', x => { delete x.header; }, () => ids.forEach(b => repipe(b, b === first ? key : null)));
+    }
+    const hdrSel = el('select', { class: 'input pp-nz-dir', 'aria-label': 'Nozzle that gets the header' });
+    const hdrCount = el('select', { class: 'input pp-nz-dir', 'aria-label': 'Number of flanges on the header' }, [2, 3, 4, 5, 6].map(v => el('option', { value: v, selected: v === 4 || null }, `${v} flanges`)));
+    const hdrBtn = el('button', { type: 'button', class: 'btn btn-sm', title: 'Put a header with several flanges on this nozzle' }, 'Add header');
+    hdrBtn.addEventListener('click', () => { if (hdrSel.value) addHeader(hdrSel.value, +hdrCount.value, hdrStyle.value); });
+    const tidyBtn = el('button', { type: 'button', class: 'btn btn-sm', title: 'Move the headers apart so that no pipe, valve or tag overlaps' }, 'Arrange headers');
+    tidyBtn.addEventListener('click', tidyHeaders);
+    const hdrStyle = el('select', { class: 'input pp-nz-dir', 'aria-label': 'Header style' }, [['plant', 'With valves, gauge and PSV (like R-601)'], ['side', 'To one side, flanges only'], ['center', 'Centred, flanges only']].map(([v, t]) => el('option', { value: v }, t)));
+
+    function render() {
+      const arr = nozzles();
+      const rows = [];
+      const keep = hdrSel.value;
+      const free = procPorts().map(p => p.id).concat(arr.filter(x => !x.port).map(x => x.id)).filter(k => !arr.some(x => keyOf(x) === k && x.header));
+      hdrSel.replaceChildren(...free.map(k => el('option', { value: k, selected: k === keep || null }, nzLabel(k))));
+      hdrBtn.disabled = !free.length;
+      tidyBtn.hidden = !arr.some(PID.Symbols.hasHeader);
+      for (const p of procPorts()) {
+        const n = arr.find(x => x.port === p.id);
+        rows.push(el('div', { class: 'pp-nz-row' },
+          el('span', { class: 'pp-nz-name', title: `Built-in nozzle “${p.id}”` }, nzLabel(p.id)),
+          sizeInput(p.id, n && n.size, p.id), flangeBox(p.id, n && n.flange !== false, p.id), el('span', { class: 'pp-nz-gap' })));
+        if (n && n.header) rows.push(...headerRows(n));
+      }
+      for (const n of arr.filter(x => !x.port)) {
+        const dirSel = el('select', { class: 'input pp-nz-dir', 'aria-label': `Direction of nozzle ${n.id}`, title: 'Points to' },
+          [['N', '↑'], ['E', '→'], ['S', '↓'], ['W', '←']].map(([v, t]) => el('option', { value: v, selected: n.dir === v || null }, t)));
+        dirSel.addEventListener('change', () => { setNz(n.id, { dir: dirSel.value }, 'Nozzle direction'); if (n.header) follow([id]); });
+        const del = el('button', { type: 'button', class: 'icon-btn sm danger', title: `Remove nozzle ${n.id}`, html: iconHTML('trash', 13) });
+        del.addEventListener('click', () => save('Remove nozzle', nozzles().filter(x => x.id !== n.id)));
+        rows.push(el('div', { class: 'pp-nz-row extra' },
+          el('span', { class: 'pp-nz-name', title: 'Added nozzle' }, n.id), sizeInput(n.id, n.size, n.id), flangeBox(n.id, n.flange !== false, n.id), dirSel, del));
+        if (n.header) rows.push(...headerRows(n));
+      }
+      list.replaceChildren(...rows);
+    }
+    let sig = null;
+    bind({ sync() { const k = JSON.stringify([cur().symbol, cur().nozzles || null]); if (k !== sig) { sig = k; render(); } } }).sync();
+
+    const addBtn = el('button', { type: 'button', class: 'btn btn-sm pp-nz-add' }, '+ Add nozzle');
+    addBtn.addEventListener('click', () => startNozzlePlacement(d, id, (pt) => {
+      const arr = nozzles();
+      arr.push({ id: nextNo(arr), x: pt.x, y: pt.y, dir: pt.dir, size: '25NB', flange: true });
+      save('Add nozzle', arr);
+    }));
+    const allBtn = el('button', { type: 'button', class: 'btn btn-sm', title: 'Put a flange on every nozzle' }, 'Flange all');
+    allBtn.addEventListener('click', () => {
+      const arr = nozzles();
+      for (const p of procPorts()) if (!arr.some(x => x.port === p.id)) arr.push({ id: 'p:' + p.id, port: p.id, size: '', flange: true });
+      arr.forEach(x => { x.flange = true; });
+      save('Flange all nozzles', arr);
+    });
+    const arrBtn = el('button', { type: 'button', class: 'btn btn-sm', title: 'Space the added nozzles evenly on each side, flanges in one straight row' }, 'Arrange');
+    arrBtn.addEventListener('click', () => {
+      const arr = arrangeNozzles(d, id);
+      if (arr) save('Arrange nozzles', arr);
+      else UI.toast('No added nozzles to arrange', { type: 'info' });
+    });
+    const wideBtn = el('button', { type: 'button', class: 'btn btn-sm', title: 'Turn this reactor into the wide, detailed P&ID-style reactor (keeps its connections), then arrange the nozzles' }, 'Make wide (P&ID style)');
+    wideBtn.addEventListener('click', () => makeWideReactor(d, id));
+    bind({ sync() { wideBtn.hidden = cur().symbol !== 'reactor.stirred'; } }).sync();
+    /** Plant-style headers on several nozzles in one step. Returns false when there is no room for them. */
+    function addHeaders(keys) {
+      let ok = true;
+      act('Add headers', () => {
+        // keep the headers on the sheet: they reach this far above / beside a reactor standing upright
+        const it = cur(), s = d.sheet || {}, k = +it.scale || 1, b = PID.Symbols.bboxWorld(it, d.symbolDef(it));
+        if (!(+it.rot || 0) && s.width) {
+          const x = PID.clamp(it.x, 30 + 215 * k, Math.max(30 + 215 * k, s.width - 30 - 215 * k));
+          const y = Math.max(it.y, 30 + 215 * k + b.h / 2);
+          if ((x !== it.x || y !== it.y) && y + b.h / 2 < s.height - 30) { upd({ x: PID.round(x, 10), y: Math.ceil(y / 10) * 10 }); follow([id]); }
+        }
+        keys.forEach(key => addHeader(key, 4, 'plant', true));
+        ok = layoutHeaders(true);
+      });
+      if (!ok) UI.toast('Not enough room for all headers here. Move the reactor, then click “Arrange headers” in Nozzles & flanges.', { type: 'warn' });
+      return ok;
+    }
+    if (api) api.addHeaders = addHeaders;
+    return section('nozzles', 'Nozzles & flanges', [
+      el('div', { class: 'dialog-message dim small' }, 'Give each nozzle a size (e.g. 25NB) and a flange. “Add nozzle”, then click on the equipment outline, adds a new connection point there. “Arrange” spaces them evenly in a neat row.'),
+      list, sizes,
+      el('div', { class: 'pp-nz-actions' }, addBtn, arrBtn, allBtn),
+      el('div', { class: 'pp-nz-actions' }, wideBtn),
+      el('div', { class: 'pp-hint' }, 'Several flanges on one nozzle: choose the nozzle, then “Add header”.'),
+      el('div', { class: 'pp-nz-actions pp-nz-mk' }, hdrSel, hdrCount),
+      el('div', { class: 'pp-nz-actions pp-nz-mk' }, hdrStyle, hdrBtn),
+      el('div', { class: 'pp-nz-actions' }, tidyBtn),
+      trow('Show nozzle sizes', toggle({ key: 'showNozzleSizes', label: 'Toggle nozzle size labels', get: () => cur().showNozzleSizes !== false, set: v => upd({ showNozzleSizes: v }) })),
+    ]);
+  }
+
+  /** One-shot placement: the next click on the item's outline gives {x, y, dir} in its local symbol units
+   *  (snapped to the nearest drawn edge, direction = outward normal rounded to N/E/S/W). Esc or a click elsewhere cancels. */
+  function startNozzlePlacement(d, id, done) {
+    const wrap = document.getElementById('canvas-wrap');
+    const E = PID.Editor;
+    if (!wrap || !E || typeof E.screenToWorld !== 'function') return;
+    UI.toast('Click on the equipment outline where the new nozzle goes (Esc cancels)', { type: 'info' });
+    wrap.classList.add('pp-nz-placing');
+    const stop = () => {
+      wrap.classList.remove('pp-nz-placing');
+      wrap.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
+    const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stop(); } };
+    const onDown = e => {
+      if (e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      stop();
+      const it = d.get(id);
+      if (!it) return;
+      const def = d.symbolDef(it);
+      const w = E.screenToWorld(e.clientX, e.clientY);
+      const m = PID.Geom.invert(PID.Geom.itemMatrix(it, def));
+      const loc = PID.Geom.apply(m, w.x, w.y);
+      const snap = snapToOutline(id, loc) || { x: loc.x, y: loc.y, nx: loc.x - def.w / 2, ny: loc.y - def.h / 2 };
+      if (Math.hypot(snap.x - loc.x, snap.y - loc.y) > 25 || loc.x < -20 || loc.y < -20 || loc.x > def.w + 20 || loc.y > def.h + 20) {
+        UI.toast('That click was not on the selected equipment: no nozzle added', { type: 'warn' });
+        return;
+      }
+      const dir = Math.abs(snap.nx) >= Math.abs(snap.ny) ? (snap.nx < 0 ? 'W' : 'E') : (snap.ny < 0 ? 'N' : 'S');
+      done({ x: Math.round(snap.x * 10) / 10, y: Math.round(snap.y * 10) / 10, dir });
+    };
+    wrap.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+  }
+
+  /** Body outline points of item `id` in local units: filled shapes only (shell, heads, jacket), not the motor circle. */
+  function bodyPoints(id) {
+    const sym = document.querySelector(`#canvas-wrap [data-id="${CSS.escape(id)}"] .sym`);
+    if (!sym) return null;
+    const pts = [], parts = [];
+    const all = sym.getBBox();
+    sym.querySelectorAll('path, polygon, rect, ellipse').forEach(g => {
+      if (typeof g.getTotalLength !== 'function' || (getComputedStyle(g).fill || 'none') === 'none') return;
+      // the body only: small filled parts (manhole flange, gearbox, lugs, nozzle caps) are not the outline
+      const b = g.getBBox();
+      if (b.width < all.width * 0.4 && b.height < all.height * 0.4) { parts.push(b); return; }
+      let L = 0;
+      try { L = g.getTotalLength(); } catch (e) { return; }
+      if (!(L > 0)) return;
+      const toSym = g.getCTM && sym.getCTM ? sym.getCTM().inverse().multiply(g.getCTM()) : null;
+      const n = Math.min(1500, Math.ceil(L / 0.4));
+      for (let i = 0; i <= n; i++) { const q = g.getPointAtLength((i / n) * L); pts.push(toSym ? q.matrixTransform(toSym) : q); }
+    });
+    if (!pts.length) return null;
+    pts.parts = parts;   // small attachments (manhole, gearbox, lugs): kept clear of when arranging
+    return pts;
+  }
+
+  /** New nozzle list with the added nozzles of every side spaced evenly along the body outline (clear of the
+   *  symbol's own nozzles and the drive), each side's flanges ending in one straight row. Null when nothing to do. */
+  function arrangeNozzles(d, id) {
+    const it = d.get(id);
+    if (!it || !Array.isArray(it.nozzles)) return null;
+    const def = d.symbolDef(it);
+    const pts = bodyPoints(id);
+    const arr = it.nozzles.map(n => Object.assign({}, n));
+    if (!pts || !arr.some(n => !n.port)) return null;
+    const LEN = PID.Symbols.NZ_LEN || 14;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const q of pts) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
+    const vert = dir => dir === 'N' || dir === 'S';
+    // outline edge on a side at coordinate c (x for N/S, y for E/W)
+    const edge = (dir, c) => {
+      let best = null;
+      for (const q of pts) {
+        if (Math.abs((vert(dir) ? q.x : q.y) - c) > 0.6) continue;
+        const v = vert(dir) ? q.y : q.x;
+        if (best === null || (dir === 'N' || dir === 'W' ? v < best : v > best)) best = v;
+      }
+      return best;
+    };
+    // part of the side that belongs to it (top head for N, …)
+    const onSide = (dir, v) => dir === 'N' ? v < y0 + (y1 - y0) * 0.3 : dir === 'S' ? v > y1 - (y1 - y0) * 0.3
+      : dir === 'W' ? v < x0 + (x1 - x0) * 0.3 : v > x1 - (x1 - x0) * 0.3;
+    for (const dir of ['N', 'S', 'E', 'W']) {
+      const mine = arr.filter(n => !n.port && n.dir === dir);
+      if (!mine.length) continue;
+      const lo = vert(dir) ? x0 : y0, hi = vert(dir) ? x1 : y1;
+      // usable stretch of the side, step 0.5
+      const ok = [];
+      for (let c = lo + 3; c <= hi - 3; c += 0.5) { const e = edge(dir, c); if (e !== null && onSide(dir, e)) ok.push(c); }
+      if (!ok.length) continue;
+      // keep clear of the symbol's own nozzles on this side and of a drive (power / shaft port)
+      const blocks = (def.ports || []).filter(q => q.dir === dir).map(q => ({ c: vert(dir) ? q.x : q.y, r: q.kind === 'signal' ? 6 : 5.5 }));
+      // attachments standing out on this side (manhole, gearbox …): their whole width plus a flange's room
+      const spans = (pts.parts || []).filter(b => dir === 'N' ? b.y < y0 + 2 : dir === 'S' ? b.y + b.height > y1 - 2
+        : dir === 'W' ? b.x < x0 + 2 : b.x + b.width > x1 - 2)
+        .map(b => (vert(dir) ? [b.x - 5, b.x + b.width + 5] : [b.y - 5, b.y + b.height + 5]));
+      const free = ok.filter(c => blocks.every(b => Math.abs(c - b.c) >= b.r) && spans.every(sp => c < sp[0] || c > sp[1]));
+      if (!free.length) continue;
+      // free stretch as intervals, then k evenly spaced spots over their total length
+      const iv = [];
+      for (const c of free) { const last = iv[iv.length - 1]; if (last && c - last[1] <= 0.51) last[1] = c; else iv.push([c, c]); }
+      const total = iv.reduce((a, v) => a + (v[1] - v[0]), 0);
+      const k = mine.length, step = total / k;
+      const spots = [];
+      for (let i = 0; i < k; i++) {
+        let left = (i + 0.5) * step;
+        for (const v of iv) { const L = v[1] - v[0]; if (left <= L || v === iv[iv.length - 1]) { spots.push(v[0] + Math.min(left, L)); break; } left -= L; }
+      }
+      mine.sort((a, b) => (vert(dir) ? a.x - b.x : a.y - b.y));
+      const edges = spots.map(c => edge(dir, c));
+      // one row: all port ends on the same line, level with the symbol's own nozzles on that side when they reach further
+      const own = (def.ports || []).filter(q => q.dir === dir && q.kind !== 'signal').map(q => (vert(dir) ? q.y : q.x));
+      const outer = dir === 'N' || dir === 'W'
+        ? Math.min(...edges.map(e => e - LEN), ...own) : Math.max(...edges.map(e => e + LEN), ...own);
+      mine.forEach((n, i) => {
+        const c = Math.round(spots[i] * 10) / 10, e = Math.round(edges[i] * 10) / 10;
+        if (vert(dir)) { n.x = c; n.y = e; } else { n.y = c; n.x = e; }
+        n.len = Math.max(6, Math.round(Math.abs(outer - e) * 10) / 10);
+      });
+    }
+    return arr;
+  }
+
+  /** Stirred tank reactor -> wide P&ID-style jacketed reactor: same centre, same connections (port ids mapped),
+   *  nozzles carried over, then arranged once the new body is drawn. */
+  function makeWideReactor(d, id) {
+    const it = d.get(id);
+    if (!it || it.symbol !== 'reactor.stirred' || !PID.Symbols.get('reactor.jacketed')) return;
+    const MAP = { feed1: 'top1', feed2: 'top3', inL: 'inL', inR: 'inR', jacketIn: 'jacketIn', jacketOut: 'jacketOut', bottom: 'bottom', power: 'power' };
+    const sx = x => 40 + (x - 20) * (160 / 60);   // old shell 20..80 -> new 40..200
+    const nozzles = (it.nozzles || []).map(n => n.port
+      ? Object.assign({}, n, { id: 'p:' + (MAP[n.port] || n.port), port: MAP[n.port] || n.port })
+      : Object.assign({}, n, { x: n.dir === 'W' ? 40 : n.dir === 'E' ? 200 : sx(+n.x || 50), y: n.dir === 'N' ? 50 : n.dir === 'S' ? 196 : 40 + ((+n.y || 100) - 40) * (156 / 140) }));
+    act('Make reactor wide', () => {
+      const scale = Math.max(0.5, Math.min(2, (+it.scale || 1) * (100 / 240) * 1.6));
+      d.update(id, { symbol: 'reactor.jacketed', scale: Math.round(scale * 100) / 100, nozzles: nozzles.length ? nozzles : undefined });
+      for (const p of d.pipes()) {
+        const patch = {};
+        if (p.from && p.from.item === id && MAP[p.from.port] && MAP[p.from.port] !== p.from.port) patch.from = { item: id, port: MAP[p.from.port] };
+        if (p.to && p.to.item === id && MAP[p.to.port] && MAP[p.to.port] !== p.to.port) patch.to = { item: id, port: MAP[p.to.port] };
+        if (patch.from || patch.to) d.update(p.id, patch);
+      }
+      follow([id]);
+    });
+    // arrange once the wide body is on the canvas
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const arr = arrangeNozzles(d, id);
+      if (arr) act('Arrange nozzles', () => d.update(id, { nozzles: arr }));
+    }));
+  }
+
+  /** Nearest point on the drawn geometry of item `id` (local units) with the outward normal there. */
+  function snapToOutline(id, loc) {
+    const sym = document.querySelector(`#canvas-wrap [data-id="${CSS.escape(id)}"] .sym`);
+    if (!sym) return null;
+    let best = null;
+    // body outlines (closed, filled shapes: shell, jacket, heads) first, so a click near a nozzle stub still lands on
+    // the shell; any drawn line only when no body outline is near
+    const filled = g => !/^(line|polyline)$/i.test(g.tagName) && (getComputedStyle(g).fill || 'none') !== 'none';
+    const scan = pick => sym.querySelectorAll('path, line, polyline, polygon, circle, ellipse, rect').forEach(g => {
+      if (typeof g.getTotalLength !== 'function' || !pick(g)) return;
+      let L = 0;
+      try { L = g.getTotalLength(); } catch (e) { return; }
+      if (!(L > 0)) return;
+      // geometry may sit in a nested transform: map into the sym group's units
+      const toSym = g.getCTM && sym.getCTM ? sym.getCTM().inverse().multiply(g.getCTM()) : null;
+      const at = t => { const q = g.getPointAtLength(Math.max(0, Math.min(L, t))); return toSym ? q.matrixTransform(toSym) : q; };
+      const n = Math.min(600, Math.ceil(L / 0.75));
+      for (let i = 0; i <= n; i++) {
+        const t = (i / n) * L, q = at(t);
+        const dd = Math.hypot(q.x - loc.x, q.y - loc.y);
+        if (!best || dd < best.d) best = { d: dd, x: q.x, y: q.y, t, at };
+      }
+    });
+    scan(filled);
+    if (!best || best.d > 8) scan(() => true);
+    if (!best) return null;
+    const a = best.at(best.t - 1), b = best.at(best.t + 1);
+    let nx = -(b.y - a.y), ny = b.x - a.x;
+    // outward: away from the symbol's centre
+    const bb = sym.getBBox();
+    const cx = bb.x + bb.width / 2, cy = bb.y + bb.height / 2;
+    if (nx * (best.x - cx) + ny * (best.y - cy) < 0) { nx = -nx; ny = -ny; }
+    return { x: best.x, y: best.y, nx, ny };
+  }
+
+  /* ================================================================================================================
    * Pipe panel
    * ============================================================================================================== */
 
@@ -1636,6 +2311,17 @@
     if (parts.length >= 3) return { seq: '', size: '', spec: '', ins: '', foreign: str };
     return { seq: str, size: '', spec: '', ins: '' };
   }
+  /** Split an NB-style line number: SIZE NB – SERVICE – MOC – SEQUENCE – INSULATION [– THICKNESS],
+   *  e.g. 25NB-P-HC276-1009-H-50, 50NB-CWS-CS-1006-NA, 25x50NB-P-SS316L-1096-SJ-H-50. Null for any other pattern. */
+  function parseNbLineNo(s) {
+    const parts = String(s || '').trim().split('-').map(x => x.trim());
+    if (parts.length < 4) return null;
+    const m = /^([0-9X]+(?:\s*[xX]\s*[0-9X]+)?)\s*NB$/i.exec(parts[0]);
+    if (!m) return null;
+    let rest = parts.slice(4), thk = '';
+    if (rest.length > 1 && /^(\d+|XX)$/i.test(rest[rest.length - 1])) thk = rest.pop();
+    return { size: m[1], service: parts[1], moc: parts[2], seq: parts[3], ins: rest.join('-'), thk };
+  }
   function nextSequence(d, self) {
     let max = 0, width = 2;
     for (const p of d.pipes()) {
@@ -1645,38 +2331,104 @@
     }
     return String(max + 1).padStart(width, '0');
   }
+  /** Next sequence for NB-style numbers: one above the highest used, 1001 on a drawing that has none. */
+  function nextNbSequence(d, self) {
+    let max = 0;
+    for (const p of d.pipes()) {
+      if (p === self) continue;
+      const q = parseNbLineNo(p.lineNo);
+      if (q && /^\d+$/.test(q.seq)) max = Math.max(max, parseInt(q.seq, 10));
+    }
+    return String(max ? max + 1 : 1001);
+  }
+
+  /* NB style code lists (suggestions only: any code can be typed) */
+  const LINE_SERVICES = [['P', 'Process'], ['V', 'Vent'], ['VC', 'Vacuum'], ['N2', 'Nitrogen'], ['CWS', 'Cooling water supply'],
+    ['CWR', 'Cooling water return'], ['CHWS', 'Chilled water supply'], ['CHWR', 'Chilled water return'], ['HOS', 'Hot oil supply'],
+    ['HOR', 'Hot oil return'], ['LPS', 'Low pressure steam'], ['MPS', 'Medium pressure steam'], ['STEAM', 'Steam'],
+    ['SC', 'Steam condensate'], ['DM', 'DM water'], ['PW', 'Process water'], ['IA', 'Instrument air'], ['PA', 'Plant air'],
+    ['BR', 'Brine'], ['D', 'Drain']];
+  const LINE_MOCS = ['CS', 'MS', 'SS304', 'SS316', 'SS316L', 'HC276', 'CSPTFE', 'MSPTFE', 'CSGL', 'PPRC', 'PP', 'HDPE', 'FRP', 'GI', 'CU'];
+  const LINE_INSULATION = [['NA', 'No insulation'], ['H', 'Hot insulation'], ['C', 'Cold insulation'], ['IH', 'Insulation + heat tracing'],
+    ['P', 'Personnel protection'], ['SJ-H', 'Steam jacketed + hot insulation'], ['ST', 'Steam traced']];
+  const LNB_STYLE_KEY = 'pid.lineNoStyle';
 
   function lineNumberBuilder(d, pipe) {
-    const p0 = parseLineNo(pipe.lineNo);
     const props = pipe.props || {};
-    const val = { seq: p0.seq, size: props.size || p0.size, spec: props.spec || p0.spec, ins: props.insulation || p0.ins };
+    const nb0 = parseNbLineNo(pipe.lineNo);
+    const p0 = nb0 ? { seq: '', size: '', spec: '', ins: '' } : parseLineNo(pipe.lineNo);
+    let style = nb0 ? 'nb' : (pipe.lineNo && !p0.foreign ? 'seq' : (() => { try { return localStorage.getItem(LNB_STYLE_KEY); } catch (e) { return null; } })() || 'nb');
+    const sizeNum = v => String(v || '').replace(/\s*(NB|mm|")\s*$/i, '').trim();
+    const val = {
+      // classic: sequence – size – spec – insulation
+      seq: p0.seq, size: props.size || p0.size, spec: props.spec || p0.spec, ins: props.insulation || p0.ins,
+      // NB style
+      nbSize: nb0 ? nb0.size : sizeNum(props.size), service: nb0 ? nb0.service : (props.service || 'P'), moc: nb0 ? nb0.moc : (props.spec || 'CS'),
+      nbSeq: nb0 ? nb0.seq : '', nbIns: nb0 ? nb0.ins : (props.insulation ? String(props.insulation).replace(/-(\d+|XX)$/i, '') : 'NA'),
+      thk: nb0 ? nb0.thk : ((/-(\d+|XX)$/i.exec(props.insulation || '') || [])[1] || ''),
+    };
+    const clean = v => String(v || '').trim();
+    const compose = () => style === 'nb'
+      ? (clean(val.nbSize) ? clean(val.nbSize).replace(/\s+/g, '') + 'NB' : '') && [clean(val.nbSize).replace(/\s+/g, '') + 'NB', clean(val.service).toUpperCase(),
+        clean(val.moc).toUpperCase(), clean(val.nbSeq), clean(val.nbIns).toUpperCase() || 'NA',
+        clean(val.nbIns).toUpperCase() !== 'NA' && clean(val.nbIns) ? clean(val.thk) : ''].filter(Boolean).join('-')
+      : [val.seq, val.size, val.spec, val.ins].map(clean).filter(Boolean).join('-');
     const preview = el('div', { class: 'pp-lnb-preview mono' });
-    const compose = () => [val.seq, val.size, val.spec, val.ins].map(s => String(s || '').trim()).filter(Boolean).join('-');
     const refresh = () => { const t = compose(); preview.textContent = t || '—'; preview.classList.toggle('empty', !t); };
-    const field = (k, label, ph, extra) => {
+    const field = (k, label, ph, opts = {}) => {
       const input = el('input', { class: 'input mono', type: 'text', value: val[k], placeholder: ph, spellcheck: 'false', autocomplete: 'off' });
       input.addEventListener('input', () => { val[k] = input.value; refresh(); });
-      return el('label', { class: 'pp-lnb-field' }, el('span', null, label), extra ? el('div', { class: 'pp-inline' }, input, extra) : input);
+      let dl = null;
+      if (opts.list) {
+        dl = el('datalist', { id: nextId() }, opts.list.map(o => Array.isArray(o) ? el('option', { value: o[0] }, o[1]) : el('option', { value: o })));
+        input.setAttribute('list', dl.id);
+      }
+      const box = el('label', { class: 'pp-lnb-field' }, el('span', null, label), opts.extra ? el('div', { class: 'pp-inline' }, input, opts.extra) : input, dl);
+      box._input = input;
+      return box;
     };
-    let seqInput = null;
-    const nextBtn = el('button', { type: 'button', class: 'btn btn-sm', title: 'Next free sequence number' }, 'Next');
-    nextBtn.addEventListener('click', () => { val.seq = nextSequence(d, pipe); if (seqInput) seqInput.value = val.seq; refresh(); });
-    const seqField = field('seq', 'Sequence', '01', nextBtn);
-    seqInput = seqField.querySelector('input');
+    const nextBtn = (k, fn) => {
+      const b = el('button', { type: 'button', class: 'btn btn-sm', title: 'Next free sequence number' }, 'Next');
+      b.addEventListener('click', () => { val[k] = fn(d, pipe); b.parentNode.querySelector('input').value = val[k]; refresh(); });
+      return b;
+    };
+    const seqGrid = el('div', { class: 'pp-lnb-grid' },
+      field('seq', 'Sequence', '01', { extra: nextBtn('seq', nextSequence) }), field('size', 'Size', '100'), field('spec', 'Spec / class', 'PE'), field('ins', 'Insulation', 'N'));
+    const nbGrid = el('div', { class: 'pp-lnb-grid' },
+      field('nbSize', 'Size (NB)', '25  or  25x50'), field('service', 'Service', 'P, CWS, HOS…', { list: LINE_SERVICES }),
+      field('moc', 'Pipe MOC', 'CS, SS316L, HC276…', { list: LINE_MOCS }), field('nbSeq', 'Sequence', '1001', { extra: nextBtn('nbSeq', nextNbSequence) }),
+      field('nbIns', 'Insulation', 'NA, H, C, IH…', { list: LINE_INSULATION }), field('thk', 'Insulation thk. (mm)', '50'));
+    const hint = el('div', { class: 'dialog-message dim' });
+    const styleSel = el('select', { class: 'input' },
+      el('option', { value: 'nb' }, 'Size NB – service – MOC – sequence – insulation (25NB-P-HC276-1009-H-50)'),
+      el('option', { value: 'seq' }, 'Sequence – size – spec – insulation (01-100-PE-N)'));
+    const show = () => {
+      styleSel.value = style;
+      nbGrid.hidden = style !== 'nb'; seqGrid.hidden = style === 'nb';
+      hint.textContent = style === 'nb'
+        ? 'Insulation thickness is left out when insulation is NA. Size, MOC, service and insulation are also stored on the line.'
+        : 'Size, spec and insulation are also stored on the line.';
+      refresh();
+    };
+    styleSel.addEventListener('change', () => { style = styleSel.value; try { localStorage.setItem(LNB_STYLE_KEY, style); } catch (e) { /* private mode */ } show(); });
     const body = el('div', { class: 'pp-lnb' },
-      el('div', { class: 'dialog-message dim' }, 'Line numbers are composed as sequence – size – spec – insulation, e.g. 01-100-PE-N. Size, spec and insulation are also stored on the line.'),
+      el('label', { class: 'pp-lnb-field' }, el('span', null, 'Style'), styleSel), hint,
       p0.foreign ? el('div', { class: 'dialog-message small' }, `The current number “${p0.foreign}” uses a different pattern, so it is not split into the fields. Apply replaces it.`) : null,
-      el('div', { class: 'pp-lnb-grid' }, seqField, field('size', 'Size', '100'), field('spec', 'Spec / class', 'PE'), field('ins', 'Insulation', 'N')),
+      nbGrid, seqGrid,
       el('div', { class: 'pp-lnb-out' }, el('span', { class: 'dim small' }, 'Line number'), preview));
-    refresh();
+    show();
     UI.modal({
-      title: 'Build line number', body, width: 440, className: 'pp-lnb-modal',
+      title: 'Build line number', body, width: 480, className: 'pp-lnb-modal',
       buttons: [
         { label: 'Cancel' },
         {
           label: 'Apply', primary: true, onClick: () => {
             if (!d.has(pipe.id)) return true;
-            act('Build line number', () => d.update(pipe.id, { lineNo: compose(), props: { size: String(val.size || '').trim(), spec: String(val.spec || '').trim(), insulation: String(val.ins || '').trim() } }));
+            const pr = style === 'nb'
+              ? { size: clean(val.nbSize), spec: clean(val.moc).toUpperCase(), service: clean(val.service).toUpperCase(),
+                insulation: [clean(val.nbIns).toUpperCase(), clean(val.nbIns).toUpperCase() !== 'NA' ? clean(val.thk) : ''].filter(Boolean).join('-') }
+              : { size: clean(val.size), spec: clean(val.spec), insulation: clean(val.ins) };
+            act('Build line number', () => d.update(pipe.id, { lineNo: compose(), props: pr }));
             return true;
           },
         },
@@ -1711,9 +2463,9 @@
       },
     }));
 
-    const lineNo = textInput({ key: 'lineNo', label: 'Edit line number', aria: 'Line number', cls: 'mono', placeholder: '01-100-PE-N', get: () => cur().lineNo, set: v => upd({ lineNo: String(v).trim() }) });
+    const lineNo = textInput({ key: 'lineNo', label: 'Edit line number', aria: 'Line number', cls: 'mono', placeholder: '25NB-P-CS-1001-NA', get: () => cur().lineNo, set: v => upd({ lineNo: String(v).trim() }) });
     const build = smallBtn('Build', null, () => lineNumberBuilder(d, cur()), {
-      key: 'lineNo.build', cls: 'pp-build', title: 'Build the line number from sequence, size, spec and insulation…',
+      key: 'lineNo.build', cls: 'pp-build', title: 'Build the line number (e.g. 25NB-P-HC276-1009-H-50)…',
     });
     const propIn = (k, label, ph) => row(label, textInput({ key: `prop:${k}`, label: `Edit ${label.toLowerCase()}`, aria: label, placeholder: ph, get: () => (cur().props || {})[k], set: v => updProps({ [k]: v }) }));
     const specIn = () => {
@@ -1727,8 +2479,9 @@
       row('Line no.', [lineNo, build]),
       propIn('size', 'Size', 'e.g. 100 or 4"'),
       specIn(),
+      propIn('service', 'Service code', 'e.g. P, CWS, HOS'),
       propIn('fluid', 'Fluid', 'e.g. Solvent'),
-      propIn('insulation', 'Insulation', 'e.g. N, H, P'),
+      propIn('insulation', 'Insulation', 'e.g. NA, H-50, C-25'),
     ]));
 
     const arrow = segmented({
@@ -2101,5 +2854,7 @@
     /** What the panel currently shows: {mode: 'doc'|'component'|'pipe'|'text'|'shape'|'block'|'multi', ids}. */
     current: () => (S.target ? { mode: S.target.mode, ids: S.target.ids.slice() } : { mode: null, ids: [] }),
     isaMeaning,
+    dressReactor,
+    hasDefaultHeaders,
   };
 })(window.PID);

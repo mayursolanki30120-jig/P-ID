@@ -975,6 +975,7 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
       if (!size) {
         const pipe = d.connectedPipes(it.id).find(p => p.props && asText(p.props.size));
         if (pipe) size = asText(pipe.props.size);
+        else if (PID.ValveData) size = PID.ValveData.sizeOf(d, it).text;   // size of the nozzle it sits on
       }
       let pos = '';
       const posText = propText(it, def, /^(position|normalposition|state|normally)$/i, /normal(ly)?\s*(position|open|closed)?/i);
@@ -995,6 +996,7 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
         size,
         position: pos,
         actuator: [actuator, fail].filter(Boolean).join(' · '),
+        details: PID.ValveData && PID.ValveData.isBall(def) ? PID.ValveData.summary(it) : '',
       };
     });
   }
@@ -1035,6 +1037,7 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
       columns: [
         { key: 'tag', label: 'Tag', mono: true }, { key: 'type', label: 'Type', wide: true }, { key: 'size', label: 'Size' },
         { key: 'position', label: 'NC / NO' }, { key: 'actuator', label: 'Actuator / fail position' },
+        { key: 'details', label: 'Specification', wide: true },
       ],
       rows: d => valveRows(d),
     },
