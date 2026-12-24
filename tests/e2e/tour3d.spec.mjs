@@ -43,6 +43,26 @@ test('a tour movie is recorded and downloaded', async ({ page }) => {
   expect((await download).suggestedFilename()).toMatch(/3D tour\.(mp4|webm)$/);
 });
 
+test('an encoder that gives no pictures is reported, and the next movie is WebM', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.recorders = [];
+    window.MediaRecorder = class {
+      static isTypeSupported() { return true; }
+      constructor(stream, o) { this.mimeType = o.mimeType; this.state = 'inactive'; recorders.push(this); }
+      start() { this.state = 'recording'; setTimeout(() => this.ondataavailable({ data: new Blob(['x'.repeat(36)]) }), 50); }
+      stop() { this.state = 'inactive'; setTimeout(() => this.onstop(), 0); }
+    };
+  });
+  await openApp(page);
+  await page.evaluate(() => PID.Commands.run('view.recordTour3d'));
+  await page.evaluate(() => PID.Tour3D.seek(PID.Tour3D.state.dur));
+  await expect(page.locator('.tour-rec-label')).toContainText('Saving movie');
+  await expect(page.locator('#toast-root')).toContainText('could not be saved', { timeout: 25_000 });
+  expect((await state(page)).recording).toBe(false);
+  await page.evaluate(() => PID.Commands.run('view.recordTour3d'));
+  expect(await page.evaluate(() => recorders.map(r => r.mimeType.split(';')[0]))).toEqual(['video/mp4', 'video/webm']);
+});
+
 test('the guided tour explains the drawing, not the 3D view, and brings the view back', async ({ page }) => {
   await openApp(page);
   await page.evaluate(() => PID.View3D.show());

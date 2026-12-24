@@ -25,6 +25,8 @@
   const MAX_STOPS = 8;     // equipment visited (evenly picked when there are more)
   const MOVIE_MAX_W = 1920;
   const FPS = 30;
+  const ENCODER_WAIT = 15000; // ms to wait at the end for an encoder that has not delivered anything yet
+  const NO_VIDEO = 1000;      // bytes: less than this is a file header without pictures
 
   const safe = (fn, fb) => { try { return fn(); } catch (e) { console.warn('[PID.Tour3D]', e); return fb; } };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -268,11 +270,14 @@
    * Movie recording
    * ============================================================================================================== */
 
+  let mp4Failed = false; // the MP4 encoder gave no pictures: use WebM from then on
+  const bytesOf = chunks => chunks.reduce((n, c) => n + c.size, 0);
+
   function pickMime() {
     if (!window.MediaRecorder) return null;
     // MP4 (H.264) first: it plays and shares everywhere (phones, PowerPoint); WebM where MP4 cannot be recorded
     const list = ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
-    return list.find(m => safe(() => MediaRecorder.isTypeSupported(m), false)) || '';
+    return list.filter(m => !mp4Failed || !/mp4/.test(m)).find(m => safe(() => MediaRecorder.isTypeSupported(m), false)) || '';
   }
 
   function startRecording() {
@@ -305,8 +310,15 @@
       T.rec = null;
       stream.getTracks().forEach(tr => tr.stop());
       syncUI();
-      if (!rec._keep || !chunks.length) return;
+      if (!rec._keep) return;
       const type = (r.mime || 'video/webm').split(';')[0];
+      if (bytesOf(chunks) < NO_VIDEO) {
+        const again = /mp4/.test(type);
+        if (again) mp4Failed = true;
+        UI.toast(again ? 'The movie could not be saved: the MP4 video encoder is busy or not available. Record it again and it is saved as WebM.' :
+          'The movie could not be saved: the video encoder gave no pictures.', { type: 'error', timeout: 10000 });
+        return;
+      }
       const blob = new Blob(chunks, { type });
       const name = (T.title || 'plant').replace(/[\\/:*?"<>|]+/g, '_');
       UI.download(`${name} - 3D tour.${/mp4/.test(type) ? 'mp4' : 'webm'}`, blob, type);
@@ -323,8 +335,15 @@
   function stopRecording(keep) {
     const r = T.rec;
     if (!r) return;
+    clearInterval(r.wait);
     r.rec._keep = !!keep;
-    if (r.rec.state !== 'inactive') safe(() => r.rec.stop());
+    const stop = () => { clearInterval(r.wait); if (r.rec.state !== 'inactive') safe(() => r.rec.stop()); };
+    // An encoder can start seconds late, and stop() drops what it has not delivered: wait for its first pictures.
+    if (keep && bytesOf(r.chunks) < NO_VIDEO) {
+      const until = performance.now() + ENCODER_WAIT;
+      r.saving = true;
+      r.wait = setInterval(() => { if (bytesOf(r.chunks) >= NO_VIDEO || performance.now() > until) stop(); }, 100);
+    } else stop();
     if (!keep) UI.toast('Recording cancelled', { type: 'info' });
   }
 
@@ -474,7 +493,7 @@
     u.range.value = String(T.dur ? Math.round(T.t / T.dur * 1000) : 0);
     u.time.textContent = `${fmtT(T.t)} / ${fmtT(T.dur)}`;
     u.recBtn.classList.toggle('recording', !!T.rec);
-    u.recBtn.querySelector('.tour-rec-label').textContent = T.rec ? `Recording ${fmtT(T.t)} · Cancel` : 'Record movie';
+    u.recBtn.querySelector('.tour-rec-label').textContent = T.rec ? (T.rec.saving ? 'Saving movie… · Cancel' : `Recording ${fmtT(T.t)} · Cancel`) : 'Record movie';
     u.range.disabled = !!T.rec;
     const c = captionAt(T.t);
     const key = c ? c.title + '|' + c.sub : '';
