@@ -1494,7 +1494,7 @@
     }
 
     /* nozzles: flange + NB size on the symbol's own nozzles, and extra nozzles placed on the outline */
-    if (def0.equipment) parts.push(nozzleSection(d, id, cur, upd));
+    if (def0.equipment) parts.push(unlockedOnly(nozzleSection(d, id, cur, upd), locked));
 
     /* ball valve sizing */
     const ball = !!(PID.ValveData && PID.ValveData.isBall(def0));

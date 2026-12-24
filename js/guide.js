@@ -4,7 +4,7 @@
  * in a card beside the ring. Command 'help.tour' (Help ▸ Guided tour, and "Take the tour" in the welcome guide).
  *
  * The tour only looks: it never changes the drawing or the saved preferences. A folded panel is opened for the steps
- * that need it (PID.App.peekPanel) and folded again; the right-panel tab of before comes back at the end. While it
+ * that need it (PID.App.peekPanel) and folded again; the right-panel tab and the 3D view of before come back at the end. While it
  * runs, the page behind takes no clicks and no shortcuts. Keys: → / PgDn next, ← / PgUp back, Esc ends.
  *
  * A step: { id, title, text, targets?, side?, tab?, need? }
@@ -61,8 +61,8 @@
       text: 'Finds loose ends, duplicate tags, missing check valves and more while you draw. Click an issue to go to it; many can be repaired with Fix.',
     },
     {
-      id: 'view3d', title: '2D and 3D', need: 'view3d.walk', targets: [['.v3d-toggle']],
-      text: 'Switch between the P&ID and a 3D model of the same plant. In 3D you can walk through it with {view3d.walk}.',
+      id: 'view3d', title: '2D, 3D and Tour', need: 'view3d.walk', targets: [['.v3d-toggle']],
+      text: 'Switch between the P&ID and a 3D model of the same plant. Tour flies through the plant and can record a movie of it; with {view3d.walk} you walk through it yourself.',
     },
     {
       id: 'sheets', title: 'Sheets', need: 'sheets.add', targets: [['.sht-bar']],
@@ -214,7 +214,7 @@
       return b;
     };
     const r = {
-      steps, i: 0, peek: null, tab: PID.App.tab, prevFocus: document.activeElement,
+      steps, i: 0, peek: null, tab: PID.App.tab, prevFocus: document.activeElement, was3d: !!(PID.View3D && PID.View3D.isActive()),
       ring: UI.el('div', { class: 'guide-ring', 'aria-hidden': 'true' }),
       title: UI.el('div', { class: 'guide-title', id: 'guide-title' }),
       text: UI.el('div', { class: 'guide-text', id: 'guide-text' }),
@@ -232,6 +232,7 @@
     // a click beside the card does nothing, and does not take the focus off its buttons
     r.root.addEventListener('mousedown', e => { if (!r.card.contains(e.target)) e.preventDefault(); });
     r.root.addEventListener('contextmenu', e => e.preventDefault());
+    if (r.was3d) PID.View3D.hide(); // the steps explain the drawing
     document.body.appendChild(r.root);
     run = r;
     window.addEventListener('keydown', onKey, true);
@@ -255,6 +256,7 @@
     window.removeEventListener('keydown', onKey, true);
     window.removeEventListener('resize', place);
     r.root.remove();
+    if (r.was3d) PID.View3D.show();
     PID.App.switchTab(r.tab, { persist: false, reveal: false });
     if (r.prevFocus && document.contains(r.prevFocus) && r.prevFocus.focus) r.prevFocus.focus({ preventScroll: true });
   }

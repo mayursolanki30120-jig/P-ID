@@ -1027,10 +1027,10 @@ carry `attach`, `vision`, `explain` (ignored by older code).
 CSS: `base, editor, pipes, palette, properties, history, designer, app, view3d, chat, lint, quality, sim, sheets,
 procdata, docs, exchange, aiplus, diff, walk3d, integ, guide`.
 
-JS: `boot-theme` (in `<head>`), `core, tags-lib, layers-lib, model, render, symbols/*, sheet, store, history, projects, editor, pipes, palette, properties, designer,
+JS: `boot-theme` (in `<head>`), `core, tags-lib, layers-lib, model, render, symbols/*, sheet, store, history, projects, editor, pipes, palette, valvedata, headerlayout, properties, designer,
 export, sample, vendor/three.min, view3d, ai/autodraw, ai/rules, ai/claude, ai/edit, ai/review, chat, lint, quality,
 tidy, sim-model, sim, sheets, procdata-lib, procdata, procdata-ui, specs-lib, specs, tags, layers, sheets-tools, docs-gen,
-docs-xlsx, docs, exchange-dexpi, exchange-dxf, exchange-3d, exchange-underlay, exchange, diff, walk3d, filelink, health, pwa, ai/templates,
+docs-xlsx, docs, exchange-dexpi, exchange-dxf, exchange-3d, exchange-underlay, exchange, diff, walk3d, tour3d, filelink, health, pwa, ai/templates,
 ai/explain, ai/vision, ai/voice, command-palette, guide, app, boot-watchdog`. index.html has no inline scripts (the
 Content-Security-Policy meta allows scripts only from the app's own files); every new script must also be added to
 `PRECACHE` in `sw.js` (tests/unit/pwa.test.mjs fails otherwise).
@@ -1145,6 +1145,17 @@ ringed, `{command}` in a text becomes that command's current shortcut. **Moving 
 checking its step** (tests/e2e/guide.spec.mjs fails when a step finds nothing to ring). The tour never commits and never
 writes preferences: panels open through `PID.App.peekPanel(side)` (returns the function that folds it again) and tabs
 switch with `{persist: false}`. `#guide` (z-index 900) lies below dialogs, menus and toasts.
+
+### 17.5b `PID.Tour3D`, nozzle headers, ball valve data
+- `PID.Tour3D` (js/tour3d.js, styles in css/view3d.css): the **Tour** tab of the P&ID | 3D switch, a camera flight through the
+  live plant (`View3D._state()`), and its movie (MediaRecorder on a canvas). Commands `view.tour3d`, `view.recordTour3d`. Not
+  to be confused with `PID.Guide`, the tour of the screen.
+- `item.nozzles` (core.js `itemNozzles`, `headerGeom`; normalised in model.js): sizes and flanges on built-in ports, extra
+  nozzles, and headers whose branches are ports. `PID.HeaderLayout` (js/headerlayout.js) keeps the headers of one item clear
+  of each other and finds the `fittings` standing on them, which move and are deleted with the equipment (editor.js
+  `withFittings`). Items on a locked layer stay out of this (`PID.isLocked`), and what it draws is added with `doc.addNew`.
+- `PID.ValveData` (js/valvedata.js): nominal ball valve dimensions for Properties, lists and datasheets.
+- Tests: `tests/e2e/tour3d.spec.mjs`.
 
 ### 17.6 Recovery of damaged drawings
 `Model.inspect(json, count)` → `{ok, broken, items, lost, problems}` looks at a stored drawing before `migrate()` makes the

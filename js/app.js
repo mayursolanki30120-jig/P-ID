@@ -575,6 +575,7 @@
         cmd('view.toggle3d', '3D plant layout', 'cube'),
         cmd('view.simulate', 'Process simulation', 'sim'),  // js/sim.js
         ...(PID.Walk3D && PID.Walk3D.menuItems ? [sub('3D insight', 'walk', PID.Walk3D.menuItems(cmd))] : []),  // js/walk3d.js
+        ...(C.has('view.tour3d') ? [cmd('view.tour3d', '3D tour', 'film'), cmd('view.recordTour3d', 'Record 3D tour movie', 'record')] : []),  // js/tour3d.js
         cmd('diff.compare', 'Compare versions on the sheet', 'diff'),  // js/diff.js
         '-',
         cmd('view.toggleTheme', 'Dark theme'),
