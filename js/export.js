@@ -645,6 +645,7 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
       meta = { name: data.name, description: data.description || data.note || '', createdAt: data.createdAt };
     }
     if (!isObj(docJSON) || !Array.isArray(docJSON.items)) return { error: 'This file does not contain a P&ID drawing.' };
+    if (!warning && PID.Model.schemaOf(docJSON) > PID.Model.SCHEMA) warning = 'This drawing was made with a newer version of P&ID Designer; some details may be lost.';
     const norm = d => { const x = new PID.Doc(d, { silent: true }); return { json: x.toJSON(), count: x.items.length }; };
     let main;
     try { main = norm(docJSON); } catch (e) { return { error: 'The drawing in this file is damaged and cannot be opened.' }; }

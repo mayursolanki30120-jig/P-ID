@@ -43,12 +43,14 @@ from it, in one offline file:
 17. [Data exchange: DEXPI, DXF, 3D models, trace underlays and backups](#17-data-exchange-dexpi-dxf-3d-models-trace-underlays-and-backups)
 18. [Insight tools: version diff, revision clouds, 3D walkthrough](#18-insight-tools-visual-version-diff-revision-clouds-and-3d-walkthrough)
 19. [AI tools: image / sketch to P&ID, voice, control templates, explain](#19-ai-tools-image--sketch-to-pid-voice-control-templates-explain)
+20. [For developers: tests](#20-for-developers-tests)
 
 ---
 
 ## 1. Opening the app
 
-1. Keep the folder together: `index.html` plus the `css/`, `js/` and `vendor/` folders.
+1. Keep the folder together: `index.html` plus the `css/`, `js/`, `vendor/` and `icons/` folders (and `sw.js` and
+   `manifest.webmanifest` if you serve it from a web server).
 2. Double-click `index.html`, or drag it into a browser window. It runs from `file://`; nothing is uploaded anywhere.
 3. On the first start a sample project, **Bioreactor R-100 (sample)**, opens with a short welcome guide.
    Close the guide with **Get started**. You can open it again under **Help ▸ Quick start**.
@@ -340,12 +342,14 @@ descriptions, compressor knock-out drums). Either way it is an aid for the desig
 | Model | Use | Price per million tokens (input / output) |
 |---|---|---|
 | Claude Sonnet 5.5 (default) | Good balance of quality and speed | $2 / $10 |
-| Claude Opus 5.5 | Most capable, slower | $4 / $20 |
+| Claude Opus 5.5 | Very capable, slower | $4 / $20 |
+| Claude Fable 5.2 | Most capable, for large or difficult drawings | $8 / $40 |
 | Claude Haiku 5.5 | Fastest and cheapest | $0.10 / $0.50 |
 
 **Costs.** You pay Anthropic directly for what you use; the app adds no charge. A typical request sends about 5,000–10,000
 input tokens (instructions, the symbol catalogue, the drawing summary and the recent chat) and gets 1,000–4,000 output
-tokens back, so one drawing costs roughly 2–5 cents with Sonnet, 4–10 cents with Opus and well under 1 cent with Haiku.
+tokens back, so one drawing costs roughly 2–5 cents with Sonnet, 4–10 cents with Opus, 8–20 cents with Fable and well under
+1 cent with Haiku.
 The fixed instructions are cached, so follow-up requests cost less. Prices change; check Anthropic's pricing page and your
 Console usage page.
 
@@ -433,7 +437,7 @@ greyed. The commands you used most recently are listed first. The status bar sho
 | `Alt+Shift+M` | Measure in 3D | `Alt+Shift+J` | 3D clash check |
 | `Alt+Shift+Q` | Insert a control template | `Alt+Shift+E` | Explain this drawing |
 | `Alt+Shift+A` | Attach an image / PDF to the Assistant | `Alt+Shift+S` | Dictate to the Assistant |
-| `Ctrl+K`, `Ctrl+Shift+P` | Command palette | | |
+| `Ctrl+K`, `Ctrl+Shift+P` | Command palette | `Ctrl+Shift+S` | Save to file (section 12) |
 
 While the simulation tool is active: `P` play / pause, `S` step, `,` / `.` slower / faster, `O` / `D` / `U` / `W`
 operate / trace down / trace up / what-if, `Esc` back. In the 3D view: `W` walk (then `W` `A` `S` `D` / arrows to move,
@@ -443,7 +447,15 @@ On a Mac, `Cmd` works wherever `Ctrl` is listed.
 
 ## 11. Browser support
 
-Current versions of **Chrome, Edge, Firefox and Safari** on desktop. The app uses no plug-ins, frameworks or network
+Current versions of **Chrome, Edge, Firefox and Safari** on desktop.
+
+**Install as an app.** When the folder is served by a web server (GitHub Pages, an intranet server, or locally with
+`node tests/serve.mjs`), Chrome and Edge offer **Install** in the address bar. The installed app opens in its own window,
+works offline from the first visit, and opens `.pid.json` files from the desktop. Opened straight from disk (`file://`)
+nothing changes: the app is already offline.
+
+**Security.** The page allows scripts only from the app's own files and network requests only to the Claude API
+(Content-Security-Policy). Text in imported drawings is always shown as text, never as markup. The app uses no plug-ins, frameworks or network
 resources; the only network access is the optional Claude assistant (section 8), and the 3D view uses the bundled
 three.js library (`vendor/three.min.js`, MIT licence) and needs WebGL. A window at least 1280 × 720 is recommended. Below 1100 px the right panel folds away automatically (and the
 components panel below 760 px); open them again with `Ctrl+Shift+B` / `Ctrl+B`. Touch screens and pens are not specifically supported.
@@ -457,6 +469,15 @@ components panel below 760 px); open them again with `Ctrl+Shift+B` / `Ctrl+B`. 
   or the same app opened from a different folder, starts empty.
 - Clearing the browser's site data or history for local files **deletes your projects**.
 - Two tabs can work at the same time; changes made in one tab are shown in the other.
+- **Help ▸ Storage and backup status…** shows where your projects are stored, how much space they use, whether the browser
+  protects them from clean-up and when you last backed up. The app asks the browser to keep its storage, warns when it is
+  over 80 % full, and reminds you to back up when projects have changed and the last backup is more than 14 days old.
+
+**Keep a project in a real file:** **File ▸ Save to file…** (`Ctrl+Shift+S`) links the open project to a `.pid.json` file
+you choose — for example in a OneDrive, SharePoint or Git folder — and every change is then also written to that file.
+**File ▸ Open file…** opens such a file and links it the same way. After the browser restarts it may ask for permission
+again: until you click **Reconnect** in the message (or **File ▸ Reconnect to saved file**) changes are kept in the browser
+only. This needs Chrome or Edge; other browsers download a copy instead. **File ▸ Stop saving to file** ends the link.
 
 **Back up regularly:** **File ▸ Export ▸ Backup of all projects (.zip)** (`Alt+Shift+K`) saves every project, its
 versions, activity log and trace underlays plus your component library in one file (restore it with **File ▸ Import ▸
@@ -999,3 +1020,14 @@ Code (for developers): `js/ai/templates.js` (`PID.Templates`), `js/ai/explain.js
 (`PID.Voice`: `start`, `stop`, `speak`, `settings`) with `css/aiplus.css`. They plug into the Assistant through
 `PID.Chat.hooks` (handlers / renderers) and the `chat:build` event; started by the `AIPlus` module in `js/app.js`.
 Nothing new is stored in the drawing JSON.
+
+## 20. For developers: tests
+
+```
+npm install            # once: the test runner (Playwright); the app itself has no dependencies
+npm run test:unit      # calculations, model migration, offline file list, model list — a few seconds, no browser
+npm run test:e2e       # the app in a real browser (Edge locally, Chromium on CI)
+```
+
+Every push and pull request runs both on GitHub Actions (`.github/workflows/test.yml`). See ARCHITECTURE.md §17.
+
