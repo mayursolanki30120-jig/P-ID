@@ -53,7 +53,8 @@ from it, in one offline file:
    `manifest.webmanifest` if you serve it from a web server).
 2. Double-click `index.html`, or drag it into a browser window. It runs from `file://`; nothing is uploaded anywhere.
 3. On the first start a sample project, **Bioreactor R-100 (sample)**, opens with a short welcome guide.
-   Close the guide with **Get started**. You can open it again under **Help ▸ Quick start**.
+   Close the guide with **Get started**, or press **Take the tour** to be shown round the screen. You can open the guide
+   again under **Help ▸ Quick start**, and the tour under **Help ▸ Guided tour**.
 
 Two sample drawings are included. Start new projects from them with **File ▸ New project** (`Alt+N`):
 
@@ -63,6 +64,9 @@ Two sample drawings are included. Start new projects from them with **File ▸ N
 | Solvent storage tank T001 | ISO-style tank with numbered nozzles, level switches, feed pump P001 with reducers, strainer, relief valve back to the tank, pressure indicator, check valve, off-page connectors, equipment data table |
 
 ## 2. A tour of the screen
+
+**Help ▸ Guided tour** shows these areas one by one in the app itself: it rings each part of the screen and explains it.
+`→` / `←` go forward and back, `Esc` ends it. It changes nothing in your drawing or your settings.
 
 | Area | What it does |
 |---|---|

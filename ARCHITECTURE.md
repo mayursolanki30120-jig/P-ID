@@ -1025,18 +1025,18 @@ carry `attach`, `vision`, `explain` (ignored by older code).
 ### 16.1 Complete load order
 
 CSS: `base, editor, pipes, palette, properties, history, designer, app, view3d, chat, lint, quality, sim, sheets,
-procdata, docs, exchange, aiplus, diff, walk3d, integ`.
+procdata, docs, exchange, aiplus, diff, walk3d, integ, guide`.
 
 JS: `boot-theme` (in `<head>`), `core, tags-lib, layers-lib, model, render, symbols/*, sheet, store, history, projects, editor, pipes, palette, properties, designer,
 export, sample, vendor/three.min, view3d, ai/autodraw, ai/rules, ai/claude, ai/edit, ai/review, chat, lint, quality,
 tidy, sim-model, sim, sheets, procdata-lib, procdata, procdata-ui, specs-lib, specs, tags, layers, sheets-tools, docs-gen,
 docs-xlsx, docs, exchange-dexpi, exchange-dxf, exchange-3d, exchange-underlay, exchange, diff, walk3d, filelink, health, pwa, ai/templates,
-ai/explain, ai/vision, ai/voice, command-palette, app, boot-watchdog`. index.html has no inline scripts (the
+ai/explain, ai/vision, ai/voice, command-palette, guide, app, boot-watchdog`. index.html has no inline scripts (the
 Content-Security-Policy meta allows scripts only from the app's own files); every new script must also be added to
 `PRECACHE` in `sw.js` (tests/unit/pwa.test.mjs fails otherwise).
 
 `app.js MODULES` init order: Editor, Pipes, History, Projects, Palette, Properties, Designer, Export, View3D, Chat, Lint,
-AIReview, Sim, Sheets, ProcData, Tags, Layers, Specs, Docs, Exchange, Diff, Walk3D, AIPlus, FileLink, Health. A module that fails to initialise is reported in
+AIReview, Sim, Sheets, ProcData, Tags, Layers, Specs, Docs, Exchange, Diff, Walk3D, AIPlus, FileLink, Health, Guide. A module that fails to initialise is reported in
 a toast and listed in `PID.App.failures`; a missing one in `PID.App.missing`; the rest of the app keeps working.
 
 ### 16.2 Menus, toolbar, right panel
@@ -1137,6 +1137,14 @@ download. Meta keys `health.lastBackup`, `health.firstSeen`, `health.snoozeUntil
 Only over http(s): adds the manifest link and registers `sw.js` (network first, cache fallback, everything precached at
 install). The manifest's `file_handlers` let the installed app open `.pid.json` files through `PID.FileLink.openHandle`.
 On `file://` it does nothing.
+
+### 17.5a `PID.Guide` (js/guide.js, css/guide.css)
+Guided tour, command `help.tour` (Help menu and the welcome guide). `STEPS` lists `{id, title, text, targets, side, tab,
+need}`: a step whose `need` command does not exist is left out, the first group of `targets` with something visible is
+ringed, `{command}` in a text becomes that command's current shortcut. **Moving or renaming a part of the screen means
+checking its step** (tests/e2e/guide.spec.mjs fails when a step finds nothing to ring). The tour never commits and never
+writes preferences: panels open through `PID.App.peekPanel(side)` (returns the function that folds it again) and tabs
+switch with `{persist: false}`. `#guide` (z-index 900) lies below dialogs, menus and toasts.
 
 ### 17.6 Recovery of damaged drawings
 `Model.inspect(json, count)` → `{ok, broken, items, lost, problems}` looks at a stored drawing before `migrate()` makes the

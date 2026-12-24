@@ -39,6 +39,7 @@ const PRECACHE = [
   'css/diff.css',
   'css/walk3d.css',
   'css/integ.css',
+  'css/guide.css',
   'js/core.js',
   'js/tags-lib.js', 'js/layers-lib.js', 'js/titleblock-lib.js', 'js/linedata-lib.js', 'js/model.js',
   'js/render.js',
@@ -94,6 +95,7 @@ const PRECACHE = [
   'js/ai/vision.js',
   'js/ai/voice.js',
   'js/command-palette.js',
+  'js/guide.js',
   'js/app.js',
   'js/boot-watchdog.js',
 ];

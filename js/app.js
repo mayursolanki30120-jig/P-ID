@@ -4,7 +4,7 @@
  * dialogs (keyboard shortcuts, quick start, about) and the unload guard.
  *
  * Public API: PID.App = { ready, failed, boot(), refresh(), switchTab(name), setTheme(t), toggleTheme(),
- *   setPanelCollapsed(side, bool), togglePanel(side), openMenu(indexOrId), setStatus(text), showShortcuts(),
+ *   setPanelCollapsed(side, bool), togglePanel(side), peekPanel(side), openMenu(indexOrId), setStatus(text), showShortcuts(),
  *   showQuickStart(), showAbout() }.
  * Extra bus events: 'app:ready' {failures, missing}, 'tab:change' tabName, 'layout:change' {reason}.
  */
@@ -234,6 +234,7 @@
     ['AI tools', 'AIPlus', 'Preparing templates, voice and image input…'],  // js/ai/templates|explain|vision|voice.js
     ['Save to file', 'FileLink', 'Reconnecting linked files…'],  // js/filelink.js: File ▸ Save to file / Open file
     ['Storage health', 'Health', 'Checking storage…'],  // js/health.js: persistent storage, full-storage warning, backup reminder
+    ['Guided tour', 'Guide', 'Preparing the guided tour…'],  // js/guide.js: help.tour
   ];
 
   async function boot() {
@@ -629,6 +630,7 @@
         ...(C.has('help.commandPalette') ? [cmd('help.commandPalette', 'Command palette…', 'search')] : []),  // js/command-palette.js
         cmd('help.shortcuts', 'Keyboard shortcuts', 'keyboard'),
         cmd('help.quickstart', 'Quick start', 'book'),
+        ...(C.has('help.tour') ? [cmd('help.tour', 'Guided tour', 'play')] : []),  // js/guide.js
         ...(C.has('help.storage') ? [cmd('help.storage', 'Storage and backup status…', 'archive')] : []),  // js/health.js
         '-',
         cmd('help.about', 'About P&ID Designer', 'info'),
@@ -1136,6 +1138,23 @@
     scheduleRefresh();
   }
   const togglePanel = side => setPanelCollapsed(side, !isCollapsed(side));
+  /** Open a folded panel for a moment, without making it the user's choice (js/guide.js). Returns the function that folds
+   *  it again, or null when the panel is open already. */
+  function peekPanel(side) {
+    const P = PANEL[side], app = appEl();
+    if (!P || !app || !isCollapsed(side)) return null;
+    const auto = autoFolded[side], chose = userChose[side];
+    const set = on => { app.classList.toggle(P.cls, on); notifyLayout('collapse'); scheduleRefresh(); };
+    autoFolded[side] = false;
+    userChose[side] = true; // a resize must not fold it meanwhile
+    set(false);
+    return () => {
+      autoFolded[side] = auto;
+      userChose[side] = chose;
+      if (!isCollapsed(side)) set(true);
+      fitPanelsToWindow(); // the window may have become wide enough
+    };
+  }
 
   /* ================================================================================================================
    * Right-panel tabs
@@ -1628,6 +1647,7 @@
       title: 'Welcome to P&ID Designer', body, width: 580, className: 'modal-quickstart',
       buttons: [
         { label: 'Keyboard shortcuts', left: true, icon: 'keyboard', onClick: () => { setTimeout(showShortcuts, 0); } },
+        ...(C.has('help.tour') ? [{ label: 'Take the tour', icon: 'play', onClick: () => { setTimeout(() => C.run('help.tour'), 0); } }] : []),
         { label: 'Get started', primary: true },
       ],
     });
@@ -1701,6 +1721,7 @@
     toggleTheme,
     setPanelCollapsed,
     togglePanel,
+    peekPanel,
     isPanelCollapsed: isCollapsed,
     openMenu,
     setStatus: setHint,
