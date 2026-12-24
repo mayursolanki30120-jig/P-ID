@@ -867,8 +867,11 @@
     const editLike = hasDrawing && (/^(please\s+)?(add|install|put|place|insert|include|provide|attach|fit|mount|connect)\b/.test(lower) ||
       (!/->|→|=>|\bfeeds?\b|\bthen\b/.test(lower) && /\b[a-z]{1,4}-?\d{2,5}[a-z]?\b/.test(lower)));
     const first = run(editLike);
-    const asOps = parallelPumpOps(first);
-    if (asOps) return asOps;
+    const own = parallelPumpOps(first);
+    if (own.length) {
+      const t = first.topology, left = ['equipment', 'lines', 'instruments', 'offPage', 'edits'].some(k => (t[k] || []).length);
+      return { mode: 'edit', ops: left ? own.concat({ op: 'add', topology: t }) : own, topology: null, understood: first.understood, unrecognised: first.unrecognised };
+    }
     // A description that turns out to be a new sheet must not borrow equipment from the open drawing: with the
     // sample open (it has a P-101), 'tank T-101 -> pump P-101 -> filter F-101' used to drop the pump and draw
     // battery-limit flags for it. Parse such a text again as if the sheet were empty.
@@ -880,13 +883,11 @@
    function parallelPumpOps(r) {
     const AE = PID.AIEdit && PID.AIEdit._helpers;
     const t = r && r.topology;
-    if (!AE || !AE.inParallelGroup || !doc || r.mode !== 'append' || !t || !t.edits || !t.edits.length) return null;
-    if (t.equipment.length || t.lines.length || t.instruments.length || (t.offPage || []).length) return null;
-    const ok = t.edits.every(e => (e.inline || []).length && e.inline.every(it => /valve/i.test(String(it.kind || ''))) && AE.inParallelGroup(doc, e.on, e.side));
-    if (!ok) return null;
-    const ops = [];
-    for (const e of t.edits) for (const it of e.inline) ops.push(Object.assign({ op: 'insertInline', on: `${e.on} ${e.side === 'in' ? 'suction' : 'discharge'}`, kind: it.kind }, it.tag ? { tag: it.tag } : {}));
-    return { mode: 'edit', ops, topology: null, understood: r.understood, unrecognised: r.unrecognised };
+    if (!AE || !AE.inParallelGroup || !doc || r.mode !== 'append' || !t || !t.edits) return [];
+    const mine = t.edits.filter(e => (e.inline || []).length && e.inline.every(it => /valve/i.test(String(it.kind || ''))) && AE.inParallelGroup(doc, e.on, e.side)), ops = [];
+    t.edits = t.edits.filter(e => !mine.includes(e));
+    for (const e of mine) for (const it of e.inline) ops.push(Object.assign({ op: 'insertInline', on: `${e.on} ${e.side === 'in' ? 'suction' : 'discharge'}`, kind: it.kind }, it.tag ? { tag: it.tag } : {}));
+    return ops;
    }
 
    function run(editLike) {
@@ -938,7 +939,7 @@
    *   T-101 to FEED TANK · add a flow meter on line P-1004 · add a gate valve between T-101 and P-101
    * ============================================================================================================== */
 
-  const EDIT_START = /^(?:please\s+)?(?:delete|remove|erase|drop|rename|retag|re-tag|renumber|move|relocate|shift|set|change|make|resize|update|convert|replace|turn|upgrade|duplicate|double|bypass|add|insert|install|put|place|provide|fit|give|mount|spare)\b/i;
+  const EDIT_START = /^(?:please\s+)?(?:delete|remove|erase|drop|rename|retag|re-tag|renumber|move|relocate|shift|set|change|make|resize|update|convert|replace|turn|upgrade|duplicate|double|bypass|add|insert|install|put|place|provide|fit|give|mount|spare|connect|join|link|draw|run|route)\b/i;
   const VALVE_KINDS = { globe: 'globeValve', gate: 'gateValve', ball: 'ballValve', butterfly: 'butterflyValve', plug: 'valve.plug', needle: 'valve.needle', diaphragm: 'valve.diaphragm' };
 
   function EditParser(doc) {
@@ -948,7 +949,7 @@
     for (const c of comps) if (c.tag) byTag.set(K(c.tag), { tag: up(c.tag), c });
     const lineNos = [];
     for (const p of doc.pipes()) if (p.lineNo && lineNos.indexOf(p.lineNo) < 0) lineNos.push(p.lineNo);
-    const out = { ops: [], understood: [], unrecognised: [] };
+    const out = { ops: [], understood: [], unrecognised: [], unread: [] };
     const say = s => out.understood.push(s);
     const tokens = text => {
       const r = [];
@@ -1181,7 +1182,48 @@
       return { back: found.back.map(b => (EDIT_START.test(b) || /^(?:re)?connect\b/i.test(b) ? b : 'add ' + b)), unread: found.unread.filter((x, i, l) => x && l.indexOf(x) === i) };
     }
 
-    const H = [];
+    /** 'connect P-101 to V-101 with a gate valve and a drain': a new line, or the items go on the line that is drawn. */
+    function connect(text) {
+      const m = /^(?:please\s+)?(?:connect|join|link)\s+(.+?)\s+(?:to|into)\s+(.+?)(?:\s+(?:with|via|through)\s+(.+))?$/i.exec(text) ||
+        /^(?:please\s+)?(?:connect|join|link)\s+(.+?)\s+(?:and|with)\s+(.+?)(?:\s+(?:with|via|through)\s+(.+))?$/i.exec(text) ||
+        /^(?:please\s+)?(?:add|draw|run|route|put|install)\s+(?:an?\s+)?(?:new\s+)?(?:line|pipe|piping)\s+(?:from|between)\s+(.+?)\s+(?:to|and|into)\s+(.+?)(?:\s+with\s+(.+))?$/i.exec(text);
+      if (!m) return null;
+      const n = out.understood.length, drop = () => { out.understood.length = n; return null; };
+      // 'T-101 and T-201', 'both tanks', 'P-101 discharge'
+      const ends = w => { const l = w.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i).map(x => placesIn(clean(x), null, true)); return l.every(x => Array.isArray(x) && x.every(y => typeof y === 'string')) ? l.flat() : []; };
+      const A = ends(m[1]), B = ends(m[2]), pairs = A.length === 1 || B.length === 1 ? A.flatMap(from => B.map(to => ({ from, to }))) : [];
+      if (!pairs.length || pairs.some(p => compTag(p.from) === compTag(p.to))) return drop();
+      const o = {}, L = /^(?:an?\s+)?(?:new\s+)?(?:(DN\s*\d+|(\d[\d./]*)\s*("|''|-?inch(?:es)?|mm))\s+)?(?:process\s+)?(?:line|pipe)\b\s*(?:(?:,|and|with)\s*)*/i.exec(m[3] || '');
+      if (L && L[1]) o.size = /^DN/i.test(L[1]) ? up(L[1]).replace(/\s/g, '') : /mm/i.test(L[3]) ? 'DN' + L[2] : L[2] + '"';
+      const items = (m[3] || '').slice(L ? L[0].length : 0), at = out.ops.length, all = [];
+      for (const { from, to } of pairs) {
+        const on = { from: compTag(from), to: compTag(to) }, k = out.understood.length;
+        let ops = [], instruments = [], unread = [];
+        if (items) {
+          const text = `add ${items} between ${on.from} and ${on.to}`, add = additions(text);
+          ops = out.ops.splice(at);
+          // instruments go back as sentences; when there is nothing else, the whole of it does
+          const back = add ? add.back || [] : [text], found = back.map(b => findInstruments(b)), odd = back.filter((b, i) => !found[i].length).map(b => b.replace(/^add\s+|\s+between\s.*$/g, ''));
+          if ((add && add.fail) || odd.some(w => /\b(?:lines?|pipes?|hose|tubing)\b/i.test(w) || scanKinds(w, isInlineId).hits.length)) return drop();
+          instruments = found.flat().map(f => Object.assign({ fn: f.fn, on }, f.loop && { loop: f.loop }));
+          unread = (add ? add.unread || [] : []).concat(odd);
+        }
+        const drawn = PID.AIEdit._helpers.isConnected(doc, from, to), topology = { equipment: [], lines: [], instruments };
+        out.unread.push(...unread);
+        if (drawn && items) all.push(...ops);
+        else {
+          const line = Object.assign({ from, to }, o, ops.length && { inline: ops.map(x => Object.assign({ kind: x.kind || 'psv' }, x.tag && { tag: x.tag }, x.set && { props: { setp: x.set } })) });
+          out.understood.length = k;
+          say(`connect ${from} to ${to}${items ? ' with ' + items : ''}`);
+          out.unread.push(...ops.filter(x => x.to).map(x => 'to ' + x.to.toLowerCase()));
+          if (instruments.length) topology.lines.push(line); else all.push(Object.assign({ op: 'connect' }, line));
+        }
+        if (instruments.length) all.push({ op: 'add', topology });
+      }
+      return all;
+    }
+
+    const H = [connect];
     // delete / remove
     H.push(text => {
       const m = /^(?:please\s+)?(?:delete|remove|erase|drop|take out|get rid of)\s+(.+)$/i.exec(text);
@@ -1359,7 +1401,7 @@
     }
     /** Tag-like words in a text that name nothing on the drawing ('delete E-999'). */
     const unknownTags = text => tokens(text).filter(t => !byTag.has(t.key) && !lineOf(t.raw)).map(t => up(t.raw));
-    return { out, additions, clause, unknownTags };
+    return { out, additions, connect, clause, unknownTags };
   }
 
   /**
@@ -1376,13 +1418,15 @@
     const rest = [], missing = [], unread = [];
     let other = false, split = false; // more than additions; one sentence that became several
     // ', set at 3.5 barg' belongs to the clause before it; 'set X …' after a comma / 'and' starts a new one
-    const SPLIT = /\s*(?:,\s*(?:and\s+|then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+|\s+also\s+)(?=(?:please\s+)?(?:delete|remove|erase|rename|retag|move|relocate|set(?!\s+(?:pressure\s+|point\s+)?(?:at|to|of|@|=)?\s*\d)|change|make|resize|convert|replace|turn|add|insert|install|put|bypass)\b)/i;
+    const SPLIT = /\s*(?:,\s*(?:and\s+|then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+|\s+also\s+)(?=(?:please\s+)?(?:delete|remove|erase|rename|retag|move|relocate|set(?!\s+(?:pressure\s+|point\s+)?(?:at|to|of|@|=)?\s*\d)|change|make|resize|convert|replace|turn|add|insert|install|put|bypass|connect)\b)/i;
     const BOTH = /\bon\s+both\s+sides\s+of\s+(?:the\s+)?([A-Z]{1,4}-?\d{2,5}[A-Z]?)\b/gi;
     const TWO = /\b(suction|discharge|inlet|outlet)\s+and\s+(?:the\s+)?(suction|discharge|inlet|outlet)\s+of\s+(?:the\s+)?([A-Z]{1,4}-?\d{2,5}[A-Z]?)\b/gi;
     for (const s of sentences(text)) {
       for (const part0 of s.replace(TWO, '$3 $1 and $3 $2').replace(BOTH, 'on $1 inlet and $1 outlet').split(SPLIT)) {
         const part = part0.trim().replace(/^(?:and|also|then|plus)\s+/i, '');
         if (!part) continue;
+        const line = P.connect(part); // before the items of 'add a line from … to … with …' are read as additions
+        if (line) { P.out.ops.push(...line); other = true; split = split || !line.length; continue; }
         const add = P.additions(part);
         if (add) {
           if (add.unknown) missing.push(add.unknown); else if (add.fail) unread.push(part);
@@ -1403,7 +1447,7 @@
       }
     }
     if (!P.out.ops.length && !missing.length && !split) return null;
-    const res = { mode: 'edit', topology: null, ops: P.out.ops, understood: P.out.understood, unrecognised: unread };
+    const res = { mode: 'edit', topology: null, ops: P.out.ops, understood: P.out.understood, unrecognised: unread.concat(P.out.unread) };
     if (missing.length) res.missing = Array.from(new Set(missing));
     if (rest.length) {
       const r = parse(rest.join('. '), { doc, edits: false });
@@ -1413,6 +1457,10 @@
       if (r && r.mode === 'replace' && !other && t.equipment.length > 1 && t.lines.length) return null;
       if (r && r.mode === 'append' && n) {
         res.ops.push({ op: 'add', topology: t });
+        res.understood.push(...r.understood);
+        res.unrecognised.push(...r.unrecognised);
+      } else if (r && r.mode === 'edit') { // valves on the branch of a parallel pump
+        res.ops.push(...r.ops);
         res.understood.push(...r.understood);
         res.unrecognised.push(...r.unrecognised);
       } else res.unrecognised.push(...rest);

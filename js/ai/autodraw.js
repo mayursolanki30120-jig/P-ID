@@ -689,7 +689,7 @@
       const fn = up(I.fn || I.function || I.type).replace(/[^A-Z]/g, '');
       if (!fn || fn.length > 6) { warnings.push(`Instrument ${i + 1}: invalid function letters "${I.fn}" — ignored.`); return; }
       const on = resolveTarget(I.on || I.measures || I.target, fn);
-      if (!on) { warnings.push(`Instrument ${fn}${I.on ? ' on "' + I.on + '"' : ''}: measured item not found — ignored.`); return; }
+      if (!on) { const at = isObj(I.on) ? [I.on.from, I.on.to].map(x => str(isObj(x) ? x.ref || x.tag : x)).filter(Boolean).join(' → ') || I.on.ref || I.on.tag : I.on; warnings.push(`Instrument ${fn}${at ? ' on "' + at + '"' : ''}: measured item not found — ignored.`); return; }
       const loc = normLoc(I.loc || I.location, fn);
       instruments.push({ fn, loop: str(I.loop || '').replace(/^[A-Z]+-/i, ''), on, loc, controls: str(I.controls || I.valve || '').trim(), src: I,
         transmitter: I.transmitter !== false, signal: I.signal || null });
@@ -701,6 +701,9 @@
         if (spec.from || spec.to) {
           const l = lines.find(x => (!spec.from || refMatch(x.src.node, spec.from)) && (!spec.to || refMatch(x.dst.node, spec.to)));
           if (l) return { line: l };
+          let run = []; // between two drawn items: the pieces of their line, the longest first
+          try { if (doc && spec.from && spec.to) run = PID.AIEdit._helpers.namedPieces(doc, spec).pieces; } catch (e) { /* no line between them */ }
+          if (run.length) return { pipe: run[0], run };
         }
         spec = spec.ref || spec.tag || '';
       }
@@ -2415,7 +2418,7 @@
       if (!I.valveOnExisting) continue;
       const v = I.fn.charAt(0);
       let p = null;
-      if (I.on.pipe) p = I.on.pipe;
+      if (I.on.pipe) p = I.on.pipe; // of the pieces between two items the longest
       else if (I.on.node && I.on.node.kind === 'exist') {
         const c = I.on.node.item;
         const out = v === 'T' || (I.on.side === 'in' && !isPumpDef(I.on.node.def)) ? null : outletPipe(doc, c, v);
@@ -2427,7 +2430,7 @@
       const it = { sym: 'valve.control', def, tag: I.valveOnExisting.tag, showTag: true, props: { fail: v === 'P' ? 'FO' : 'FC' } };
       I.valveItem = it;
       N.tags.take(it.tag);
-      add(p, [it]);
+      add(p, [it], I.on.run);
     }
     for (const e of edits) for (const it of e.items) if (!it.tag) it.tag = it.def.tagPrefix ? N.tags.next(it.def.tagPrefix) : '';
     return edits;

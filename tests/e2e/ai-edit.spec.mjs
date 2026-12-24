@@ -18,7 +18,7 @@ test('a drain, vent, gauge or relief valve goes on a short branch off a drawn li
         return onHost && near(b.points[b.points.length - 1], [port.x, port.y]);
       });
       if (name === 'utility outlet last') out.host = d.get(branches[0].from.item).lineNo;
-      out[name] = { new: added.filter(i => i.type === 'component').map(i => i.symbol).sort().join(), branches: branches.length, attached, steps: PID.History.entries().length - n, said: (res.errors[0] || res.changes[0].text).replace(/^.*?: (?=[A-Z])/, '') };
+      out[name] = { new: added.filter(i => i.type === 'component').map(i => i.symbol).sort().join(), branches: branches.length, attached, steps: PID.History.entries().length - n, said: res.errors[0] ? res.errors[0].replace(/^.*?: (?=[A-Z])/, '') : res.changes[0].text };
       d.load(start, 'open');
     };
     run('side', { op: 'insertInline', on: 'P-100 discharge', kind: 'drain' });
@@ -39,7 +39,7 @@ test('a drain, vent, gauge or relief valve goes on a short branch off a drawn li
     number: one('pipe.vent', 'Vent on line 25-GL-102-S1'),
     ends: one('elem.gauge.pressure', expect.stringMatching(/^Pressure Gauge PI-\d+ between P-100 and R-100$/)),
     relief: one('relief.psv', 'Pressure Safety Valve PSV-900 on line 25-GL-102-S1'),
-    'with a valve': one('pipe.drain,valve.gate', 'On the line P-100 → R-100: drain, gateValve'),
+    'with a valve': one('pipe.drain,valve.gate', 'On the line P-100 → R-100: Drain Funnel, Gate Valve'),
     'edits only': one('pipe.drain', 'Add 1 drain funnel'),
     'short piece': one('pipe.drain', 'Drain Funnel on the discharge of P-101'),
     'utility outlet last': one('pipe.drain', 'Drain Funnel on the outlet of R-100'),
@@ -75,7 +75,21 @@ test('"TAG side" is the right line of an item, and a relief valve stays open to 
     run('moved there', valve('P-1 discharge'), relief({ on: 'V-2' }), { op: 'reconnect', tag: 'HV-9', after: 'V-2' });
     run('valve after', relief({ on: 'P-1 discharge' }), valve('P-1 discharge'));
     run('relief after', valve('P-1 discharge'), relief({ on: 'P-1 discharge' }));
+    run('sealed open', valve('P-1 discharge'), { op: 'set', tag: 'HV-9', props: { desc: 'CSO' } }, relief({ on: 'P-1 discharge' }));
     run('check valve after', relief({ on: 'P-1 discharge' }), valve('P-1 discharge', 'checkValve'));
+    // the same by line number, between two items and with a connection
+    const line = d.pipes().find(p => (d.get(p.from.item) || {}).tag === 'P-1').lineNo, on = { from: 'P-1', to: 'V-1' };
+    run('by line number', valve('P-1 discharge'), relief({ on: line }));
+    run('between', valve('P-1 discharge'), relief({ on }));
+    run('connected', valve('P-1 discharge'), Object.assign({ inline: [{ kind: 'psv', tag: 'PSV-9' }] }, { op: 'connect' }, on));
+    // a rupture disc in the line, a line that only a relief valve feeds, tags and destinations
+    const disc = { op: 'insertInline', on: 'P-1 discharge', kind: 'rupture disc', tag: 'PSE-9' };
+    run('disc in the line', disc, valve('P-1 discharge'));
+    run('from a relief valve', relief({ on: 'V-2' }), connect('PSV-9', 'T-1'), valve('T-1 inlet', 'checkValve'));
+    run('tag twice', relief({ on: 'P-1 discharge' }), relief({ on: 'V-1 outlet' }));
+    run('breather to flare', relief({ on: 'T-1', kind: 'breather', to: 'FLARE' }));
+    run('disc to flare', Object.assign({}, disc, { op: 'relief', to: 'FLARE' }));
+    run('connected twice', connect('P-1', 'V-1'));
     return out;
   });
   const shut = 'HV-9 can shut PSV-9 off from P-1. Move it behind PSV-9, or keep it locked open.';
@@ -92,6 +106,16 @@ test('"TAG side" is the right line of an item, and a relief valve stays open to 
     'only a relief line': ['V-2 has no outlet line.', expect.stringMatching(/^V-2\.top.* > PSV-9.in$/)],
     'valve after': ['Gate Valve HV-9 on the discharge of P-1', shut, 'line > PSV-9.in', 'P-1.out > HV-9.in', expect.stringMatching(/^HV-9.out > V-1\.in.$/)],
     'relief after': ['Pressure Safety Valve PSV-9 on the discharge of P-1', shut, 'P-1.out > HV-9.in', expect.stringMatching(/^HV-9.out > V-1\.in.$/), 'line > PSV-9.in'],
+    'by line number': [expect.stringMatching(/^Pressure Safety Valve PSV-9 on line P-\d+$/), shut, 'P-1.out > HV-9.in', expect.stringMatching(/^HV-9.out > V-1\.in.$/), 'line > PSV-9.in'],
+    between: ['Pressure Safety Valve PSV-9 between P-1 and V-1', shut, 'P-1.out > HV-9.in', expect.stringMatching(/^HV-9.out > V-1\.in.$/), 'line > PSV-9.in'],
+    connected: ['On the line P-1 → V-1: Pressure Safety Valve', shut, 'P-1.out > HV-9.in', expect.stringMatching(/^HV-9.out > V-1\.in.$/), 'line > PSV-9.in'],
+    'disc in the line': ['Gate Valve HV-9 on the discharge of P-1', 'P-1.out > PSE-9.in', 'PSE-9.out > HV-9.in', expect.stringMatching(/^HV-9.out > V-1\.in.$/)],
+    'from a relief valve': ['Check Valve HV-9 on the inlet of T-1', expect.stringMatching(/^V-2\.top.* > PSV-9.in$/), 'PSV-9.out > HV-9.in', expect.stringMatching(/^HV-9.out > T-1\.in.$/)],
+    'tag twice': ['PSV-9 is already used on the drawing.', 'line > PSV-9.in'],
+    'breather to flare': ['Pressure/Vacuum Breather Valve PSV-9 on T-1', 'PSV-9 has no outlet that a line to flare can start from.', 'T-1.top > PSV-9.in'],
+    'disc to flare': ['Rupture Disc PSE-9 on the discharge of P-1', 'PSE-9 is in the line itself: it does not discharge to flare.', 'P-1.out > PSE-9.in', expect.stringMatching(/^PSE-9.out > V-1\.in.$/)],
+    'connected twice': ['P-1 and V-1 are already connected.'],
+    'sealed open': ['Pressure Safety Valve PSV-9 on the discharge of P-1', 'P-1.out > HV-9.in', expect.stringMatching(/^HV-9.out > V-1\.in.$/), 'line > PSV-9.in'],
     'check valve after': ['Check Valve HV-9 on the discharge of P-1', 'line > PSV-9.in', 'P-1.out > HV-9.in', expect.stringMatching(/^HV-9.out > V-1\.in.$/)],
   });
 });
@@ -102,9 +126,12 @@ test('the built-in assistant does everything a sentence asks for, or says that i
     const d = PID.app.doc, start = d.toJSON(), out = {};
     for (const text of ['add a drain on line 25-GL-102-S1 and a vent on R-100', 'add a pressure gauge on line 25-GL-102-S1', 'add a sample point between P-100 and R-100', 'add a gate valve on lines 25-GL-102-S1, 25-GL-102-S1', 'add a PSV on R-100 at 3 barg', 'add a gate valve on the inlet and outlet of R-100',
       'add a pressure gauge on the P-100 suction and discharge', 'add a 2 inch drain on line 25-GL-102-S1', 'connect P-100 to R-100 with a drain and a vent',
+      'connect P-100 to R-100 with a gate valve', 'connect P-100 to R-100 with a TI', 'connect F-100 to P-100 with a 2 inch line and a gate valve', 'add a gate valve on the suction and discharge of P-100',
+      'add a line from P-100 to R-100 with a gate valve and a drain', 'add a TI on the P-100 suction and the R-100 outlet',
       'add a PSV on the P-100 discharge to flare, set at 10 barg', 'add a PRV on R-100', 'add a vent on the suction of P-100', 'add a vent on R-100 and R-999']) {
       const p = PID.AIRules.parse(text), r = p.ops && PID.AIEdit.apply(p.ops);
-      out[text] = !p.ops ? { notUnderstood: p.unrecognised } : !p.ops.length ? { missing: p.missing } : [...r.errors, ...r.changes.map(c => c.text), ...(p.unrecognised || []).map(u => 'not understood: ' + u)];
+      out[text] = !p.ops ? { notUnderstood: p.unrecognised } : !p.ops.length ? { missing: p.missing } : [...r.errors, ...r.changes.filter(c => c.ok).map(c => c.text), ...(p.unrecognised || []).map(u => 'not understood: ' + u)];
+      if (/2 inch line/.test(text)) out[text].push(...new Set(d.pipes().filter(q => q.props.size && q.from && (d.get(q.from.item) || {}).tag === 'F-100').map(q => 'size ' + q.props.size)));
       if (/gauge on the P-100/.test(text)) out[text].push(...d.pipes().filter(q => q.from && /^PI-/.test((d.get(q.from.item) || {}).tag)).map(q => d.get(q.to.item).lineNo));
       d.load(start, 'open');
     }
@@ -120,7 +147,13 @@ test('the built-in assistant does everything a sentence asks for, or says that i
     'add a gate valve on the inlet and outlet of R-100': [like(/^Add 2 in-line items: HV-\d+, HV-\d+$/)],
     'add a pressure gauge on the P-100 suction and discharge': [like(/^Add 2 instruments: PI-\d+, PI-\d+$/), '25-GL-101-S1', '25-GL-102-S1'],
     'add a 2 inch drain on line 25-GL-102-S1': ['Drain Funnel on line 25-GL-102-S1', 'not understood: 2 inch'],
-    'connect P-100 to R-100 with a drain and a vent': { notUnderstood: ['connect P-100 to R-100 with a drain and a vent'] },
+    'connect P-100 to R-100 with a drain and a vent': ['Drain Funnel between P-100 and R-100', 'Vent between P-100 and R-100'], // on the line that is drawn
+    'connect P-100 to R-100 with a gate valve': [like(/^Gate Valve HV-\d+ between P-100 and R-100 \(line 25-GL-102-S1\)$/)],
+    'add a line from P-100 to R-100 with a gate valve and a drain': [like(/^Gate Valve HV-\d+ between P-100 and R-100 \(line 25-GL-102-S1\)$/), 'Drain Funnel between P-100 and R-100'],
+    'add a TI on the P-100 suction and the R-100 outlet': [like(/^Add 2 instruments: TI-\d+, TI-\d+$/)],
+    'connect P-100 to R-100 with a TI': [like(/^Add 1 instrument: TI-\d+$/)],
+    'connect F-100 to P-100 with a 2 inch line and a gate valve': ['New line F-100 → P-100 with Gate Valve', 'size 2"'],
+    'add a gate valve on the suction and discharge of P-100': ['suction', 'discharge'].map(s => like(new RegExp(`^Gate Valve on P-100 ${s}: No room for a gate valve on the ${s} of P-100 before it joins the common header`))),
     'add a PSV on the P-100 discharge to flare, set at 10 barg': [like(/^Pressure Safety Valve PSV-\d+ on the discharge of P-100 set at 10 BARG discharging to flare$/)],
     'add a PRV on R-100': [like(/^Pressure Relief Valve PRV-\d+ on R-100$/)],
     'add a vent on the suction of P-100': ['Vent on the suction of P-100'],

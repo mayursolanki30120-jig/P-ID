@@ -696,8 +696,9 @@ still turns out to describe a new sheet it is parsed again as if the sheet were 
 the open drawing. Untagged equipment is numbered after its tagged neighbour (`T-301 feeds two pumps` → P-301A/B).
 `P-201 with a standby` / `two pumps in parallel` after a chain / `make P-202 duty/standby` turn the named pump into a group
 (`Parser.finish()` → `makeGroup`). With a tagged drawing open, `parse()` first tries `parseEdit()` (§15.7, `mode: 'edit'`);
-an append result that only puts valves on the side of a pump in a parallel group (`AIEdit._helpers.inParallelGroup`) is
-returned as `insertInline` ops (`mode: 'edit'`) so the valve lands before the common header.
+valves that an append result puts on the side of a pump in a parallel group (`AIEdit._helpers.inParallelGroup`) become
+`insertInline` ops (`parallelPumpOps`, `mode: 'edit'`) so that they land before the common header; what else the text adds
+follows as `{op:'add', topology}`.
 
 ### 15.4 `PID.AIClaude` (js/ai/claude.js)
 
@@ -761,8 +762,8 @@ Load order: `… js/ai/claude.js, js/ai/edit.js, js/ai/review.js, js/chat.js …
                                             A drain, vent, gauge, sample point or relief valve (AutoDraw `goesOnBranch`)
                                             goes on a short branch off a horizontal piece (`placeBranchItems`); a vent on
                                             a vessel goes on its top. 'T-101 bottom' = its line at that nozzle; the line to a
-                                            relief valve is never 'the outlet' (`sideLines`). A warning says when the new
-                                            valve can shut a relief valve off (`openReliefs`, `shutOff`)
+                                            relief valve is never 'the outlet' (`sideLines`), and process nozzles come
+                                            before those of a jacket (`AutoDraw._nozzleRank`)
 {op:'bypass', around, kind='globeValve', blocks?}            block valves added automatically for control valves
 {op:'replaceWithParallel', tag, count=2, standby=true}        P-101 -> P-101A/B, common headers (tee up to 84 units out on
                                             the first straight run), the pump's valves repeated on each new branch
@@ -779,12 +780,19 @@ skipped, an op that throws midway is replayed without), `highlight(previewResult
 line runs `P-1002: P-201.out -> FV-201 (control valve FC) -> E-201.tubeIn`, instrument loops, other items; no geometry),
 `toolSchema()`, `describeOp(op)`. New overlaps caused by an op are reported as warnings (Lint `equip.overlap`).
 Geometry ops use `PID.Pipes` and therefore need `doc === PID.app.doc`.
+Relief valves: `reliefWays(doc)` lists for each one the equipment it is there for and the first valve in between that can be
+shut (`canShut`: not one described as CSO / LO / locked open). `runOps` compares the lists before and after every op, whatever
+the op is, and warns (`shutOff`) about each way that a valve closed. Every new tag of a request is taken once (`validate`).
 
 Claude: tool `edit_drawing` ({summary, ops}) next to `draw_pid` and `ask_user`; `request()` returns `{type:'edit', ops, summary}`;
 ops that fail `AIEdit.validate` get one repair round. Every request now sends `AIClaude.docContext(doc)` (= `summarize`).
 Offline: `PID.AIRules.parseEdit(text,{doc})` (also called first by `parse()` when a tagged drawing is open) returns
 `{mode:'edit', ops, understood, unrecognised, missing?}` for delete / rename / bypass / parallel / move / relief / set /
-insert-on-line / insert-between phrasings; other clauses of the same message become one `{op:'add', topology}`.
+connect / insert-on-line / insert-between phrasings; other clauses of the same message become one `{op:'add', topology}`.
+Sentences that add something are read by `EditParser.additions`: items × places, with what belongs to each (set pressure,
+destination, tag, size). Every word is used or returned in `unrecognised`; a place that names nothing goes to `missing`;
+an item for the general reader comes back as a sentence of its own. `EditParser.connect` gives `{op:'connect'}`, or the items
+on `{from, to}` when a line is drawn already (`AIEdit._helpers.isConnected`).
 Chat: message `kind:'edit'` `{edit:{ops, status:'pending'|'applied'|'discarded'|'failed', label, appliedAt, result}}`; the card
 previews lazily (newest 6 cards; again after each `doc:commit`), auto-highlights a fresh card, Apply / Show / Discard, undo
 state from `History.entries()`.

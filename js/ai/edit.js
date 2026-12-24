@@ -168,8 +168,10 @@
   const isPump = (doc, c) => /^Pumps|^Compressors/.test(catOf(doc, c));
   /** First walk step where a parallel pump's branch joins (a header tee) | null. */
   const headerStep = (doc, steps) => teeSteps(doc, steps, c => isPump(doc, c))[0] || null;
-  /** A valve that can be shut? shutAt = the first step behind one (all steps: there is none). */
-  const canShut = (doc, c) => !!c && (ISO_VALVES.test(c.symbol) || /Actuated/.test(catOf(doc, c)));
+  /** A valve that can be shut (not one described as car-sealed or locked open)? shutAt = the first step behind one (all steps:
+   *  there is none). */
+  const SEALED = /\b(?:CSO|LO|(?:car[\s-]?)?sealed[\s-]?open|locked[\s-]?open)\b/i;
+  const canShut = (doc, c) => !!c && !SEALED.test(str(c.desc)) && (ISO_VALVES.test(c.symbol) || /Actuated/.test(catOf(doc, c)));
   const shutAt = (doc, steps) => { const k = steps.findIndex((s, i) => i > 0 && canShut(doc, doc.get(s.near))); return k < 0 ? steps.length : k; };
   /** Where a line leads to ('to': with the flow, 'from': against it), through in-line items and tees:
    *  Map(item id -> the first valve on the way that can be shut | null). */
@@ -673,6 +675,11 @@
     const at = connectionAt(doc, a, true);
     return at && leadsTo(doc, at.pipe, 'to').has(b.comp.id) ? `${a.comp.tag} outlet` : '';
   }
+  /** Is there a line between two items already, also through tees? */
+  function isConnected(doc, from, to) {
+    const a = parseSideRef(doc, from), b = parseSideRef(doc, to);
+    return !!a && !!b && !!(pathBetween(doc, a.comp, b.comp) || pathBetween(doc, b.comp, a.comp) || joinedAt(doc, from, to));
+  }
   H.connect = (doc, o, ctx) => {
     const nm = r => (isObj(r) ? `${r.ref}${r.port ? ' ' + r.port : ''}` : str(r)), kindOf = x => str(isObj(x) ? x.kind || x.type || x.symbol : x);
     const list = arr(o.inline), on = joinedAt(doc, o.from, o.to), n = ctx.warnings.length;
@@ -682,11 +689,11 @@
       return { text: done.map(r => r.text).join('; '), kind: 'add', focus: done.flatMap(r => r.focus) };
     }
     const L = { from: o.from, to: o.to };
-    for (const k of ['inline', 'lineType', 'fluid', 'size', 'lineNo']) if (o[k] !== undefined) L[k] = o[k];
+    for (const k of ['inline', 'lineType', 'fluid', 'size', 'lineNo']) if (o[k] !== undefined) L[k] = k === 'size' ? normSize(o[k]) : o[k];
     const { res, added } = layoutAppend(doc, { equipment: [], lines: [L], instruments: [] }, ctx), drawn = !res.report || res.report.lines;
     if (!drawn && !added.length) fail(ctx.warnings.splice(n).join(' '));
     // the items that found a place
-    const got = added.map(i => i.symbol), items = list.map(kindOf).filter(k => { const i = got.indexOf(resolveSym(k)); return i >= 0 && got.splice(i, 1); }).join(', ');
+    const got = added.map(i => i.symbol), items = list.map(x => resolveSym(kindOf(x))).filter(k => { const i = got.indexOf(k); return i >= 0 && got.splice(i, 1); }).map(k => PID.Symbols.get(k).name).join(', ');
     // connected already: the items went onto that line
     return { text: `${drawn ? 'New' : 'On the'} line ${nm(o.from)} → ${nm(o.to)}${items ? (drawn ? ' with ' : ': ') + items : ''}`, kind: 'add' };
   };
@@ -1927,6 +1934,6 @@
 
   PID.AIEdit = {
     OPS, ALIASES, validate, preview, apply, highlight, highlightItems, clearHighlight, summarize, toolSchema, describeOp, normOp,
-    _helpers: { findComp, pipesByLine, sideRun, flowPorts, insertOn, spotsOn, satellites, normSize, bridge, parseSideRef, headerStep, inParallelGroup, ops: H },
+    _helpers: { findComp, pipesByLine, sideRun, flowPorts, insertOn, spotsOn, satellites, normSize, bridge, parseSideRef, headerStep, inParallelGroup, isConnected, namedPieces, ops: H },
   };
 })(window.PID);
