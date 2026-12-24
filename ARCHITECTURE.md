@@ -75,7 +75,7 @@ foundation; the complete load order of the integrated product (every feature mod
 
 ### 2.1 Basics
 ```js
-PID.version = '1.0.0'
+PID.version = '1.1.0-test.1'
 PID.uid(prefix='i') -> 'i_lq3k9x_4f2a'            // unique id
 PID.clone(obj) -> deep clone (JSON-safe)
 PID.debounce(fn, ms), PID.throttle(fn, ms)

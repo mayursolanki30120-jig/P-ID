@@ -21,7 +21,8 @@
   const WRITE_DELAY = 1200;
   const TYPES = [{ description: 'P&ID Designer project', accept: { 'application/json': ['.pid.json', '.json'] } }];
 
-  const st = { handle: null, projectId: null, state: 'none', lastWrite: 0, writing: null, again: false, warned: false, toast: null };
+  // turn: goes up when a project opens and when a file is linked or unlinked; what was looked up in an earlier turn is dropped
+  const st = { turn: 0, handle: null, projectId: null, state: 'none', lastWrite: 0, writing: null, again: false, warned: false, toast: null };
   const project = () => (PID.app && PID.app.project) || null;
   const supported = () => typeof window.showSaveFilePicker === 'function' && typeof window.showOpenFilePicker === 'function';
   const toast = (msg, type, opts) => UI.toast(msg, Object.assign({ type: type || 'info' }, opts || {}));
@@ -145,9 +146,10 @@
   /* ---------------------------------------------- commands --------------------------------------------------- */
 
   async function link(handle, projectId) {
+    const turn = ++st.turn;
     st.handle = handle; st.projectId = projectId; st.lastWrite = 0;
     await saveLink(projectId, handle);
-    setState('active');
+    if (turn === st.turn) setState('active');
   }
 
   async function saveToFile() {
@@ -201,6 +203,7 @@
   async function unlink() {
     if (!st.projectId) return false;
     const name = st.handle && st.handle.name;
+    st.turn++;
     await dropLink(st.projectId);
     st.handle = null; st.projectId = null; st.lastWrite = 0;
     setState('none');
@@ -211,13 +214,16 @@
 
   async function onProjectOpened() {
     schedule.cancel();
-    const cur = project();
+    const cur = project(), turn = ++st.turn;
     st.handle = null; st.projectId = null; st.lastWrite = 0;
     if (!cur || !supported()) { setState('none'); return; }
     const rec = await loadLink(cur.id);
+    if (turn !== st.turn) return;
     if (!rec || !rec.handle || (project() && project().id !== cur.id)) { setState('none'); return; }
     st.handle = rec.handle; st.projectId = cur.id;
-    if (await permission(rec.handle, false) === 'granted') setState('active'); else pause();
+    const p = await permission(rec.handle, false);
+    if (turn !== st.turn) return;
+    if (p === 'granted') setState('active'); else pause();
   }
 
   function log(text) {
