@@ -29,7 +29,7 @@
   const DRAG_PX = 3;               // press -> drag threshold (screen px); touch uses DRAG_PX_TOUCH
   const DRAG_PX_TOUCH = 8;
   const HOLD_MS = 450;             // press and hold this long (nearly) still: switch to the Hand (pan) tool
-  const HOLD_TICK = 50;            // the hold is timed in steps of this length; a step counts once however late it comes
+  const HOLD_FRAME_MS = 50;        // the hold is timed in drawn frames; a slow frame counts as this at most
   const HOLD_SLOP = 8;             // a held mouse may wobble this far (screen px); touch uses HOLD_SLOP_TOUCH
   const HOLD_SLOP_TOUCH = 14;
   const MAGNET_PX = 8;             // port / free pipe end magnet radius (screen px)
@@ -1485,15 +1485,19 @@
    * into a hand (pan) drag — the cursor becomes a palm and dragging moves the drawing. Releasing ends it. */
   function armHold(ev) {
     clearHold();
-    if (st.toolName !== 'select' || ev.button !== 0 || st.pointers.size !== 1) return;
+    const holdMs = PID.Editor.holdMs;
+    if (!isFinite(holdMs) || st.toolName !== 'select' || ev.button !== 0 || st.pointers.size !== 1) return;
     const thr = ev.pointerType === 'touch' ? HOLD_SLOP_TOUCH : HOLD_SLOP;
-    const h = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, thr, type: ev.pointerType };
-    // Timed in short steps: while the page is busy, moves wait in the queue, and one long timer could run before them
-    // and turn a normal drag into a pan.
-    let left = Math.ceil(HOLD_MS / HOLD_TICK);
+    const h = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, thr, type: ev.pointerType, held: 0, sx: ev.clientX, sy: ev.clientY };
+    // Timed in drawn frames, not with a timer: browsers hand over mouse moves once per frame, so on a busy page a timer
+    // can run out before moves that were already made, and a normal drag would turn into a pan.
+    let last = performance.now();
     const tick = () => {
       if (st.hold !== h || !st.pointers.has(h.id) || st.pinch) return;
-      if (--left > 0) { h.timer = setTimeout(tick, HOLD_TICK); return; }
+      const now = performance.now();
+      h.held += Math.min(now - last, HOLD_FRAME_MS);
+      last = now;
+      if (h.held < holdMs) { h.raf = requestAnimationFrame(tick); return; }
       st.hold = null;
       const at = st.lastClient || { x: h.x, y: h.y };
       // Hand tool stays on after release; setTool cancels the pending press (a small wobble-drag is restored)
@@ -1505,7 +1509,7 @@
       showHandBadge(at);
       if (h.type === 'touch' && navigator.vibrate) { try { navigator.vibrate(12); } catch (e) { /* ignore */ } }
     };
-    h.timer = setTimeout(tick, HOLD_TICK);
+    h.raf = requestAnimationFrame(tick);
     st.hold = h;
   }
   const PALM_SVG = '<svg viewBox="0 0 24 24" width="30" height="30" fill="#fff" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -1532,12 +1536,14 @@
   }
   function hideHandBadge() { if (st.handBadge) st.handBadge.classList.remove('on'); }
   function clearHold() {
-    if (st.hold) { clearTimeout(st.hold.timer); st.hold = null; }
+    if (st.hold) { cancelAnimationFrame(st.hold.raf); st.hold = null; }
   }
-  /** A real move cancels a pending hold (the press is a normal drag then). */
+  /** A real move cancels a pending hold (the press is a normal drag then); a smaller one starts its time again. */
   function holdMoved(ev) {
     const h = st.hold;
-    if (h && h.id === ev.pointerId && Math.hypot(ev.clientX - h.x, ev.clientY - h.y) >= h.thr) clearHold();
+    if (!h || h.id !== ev.pointerId) return;
+    if (Math.hypot(ev.clientX - h.x, ev.clientY - h.y) >= h.thr) { clearHold(); return; }
+    if (Math.hypot(ev.clientX - h.sx, ev.clientY - h.sy) >= DRAG_PX) { h.sx = ev.clientX; h.sy = ev.clientY; h.held = 0; }
   }
 
   function onPointerMove(ev) {
@@ -3455,6 +3461,7 @@
     registerTool, setTool, getTool, startPlacing, dropSymbol,
 
     // selection
+    holdMs: HOLD_MS, // press-and-hold time of the Hand; Infinity = off (the browser tests: a slow test computer holds the button too)
     select, clearSelection, selectedItems, isSelected, selectAll,
 
     // overlay / helpers for tools (pipes.js)

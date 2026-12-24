@@ -47,7 +47,7 @@ test('floor, capacity and MOC show under the tag; a floor list without usable en
 });
 
 test('press and hold switches to the hand; a click goes back to Select', async ({ page }) => {
-  await openApp(page);
+  await openApp(page, { hold: 450 });
   await page.evaluate(() => PID.Editor.clearSelection());
   const box = await page.locator('#canvas-wrap').boundingBox();
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
@@ -62,7 +62,7 @@ test('press and hold switches to the hand; a click goes back to Select', async (
 });
 
 test('a drag while the page is busy moves the item instead of the sheet', async ({ page }) => {
-  await openApp(page);
+  await openApp(page, { hold: 4000 }); // long enough for a slow test computer; the page is busy for longer still
   const at = await page.evaluate(() => {
     const c = PID.app.doc.components().find(i => /^P-\d+$/.test(i.tag));
     window.t = { id: c.id, x: c.x, y: c.y };
@@ -70,7 +70,7 @@ test('a drag while the page is busy moves the item instead of the sheet', async 
   });
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
-  await page.evaluate(() => { const end = performance.now() + 700; while (performance.now() < end) { /* busy */ } });
+  await page.evaluate(() => { const end = performance.now() + 4500; while (performance.now() < end) { /* busy */ } });
   await page.mouse.move(at.x + 80, at.y + 80, { steps: 4 });
   await page.mouse.up();
   await expect(page.locator('.hand-badge.on')).toHaveCount(0);
