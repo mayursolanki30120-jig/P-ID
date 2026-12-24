@@ -1006,6 +1006,9 @@
     });
     parts.push(section('notes', 'Notes', [block(null, notes, { hint: 'One note per line. Notes are listed in the legend panel.' })], { countFn: () => (sh().notes || []).length, count: (sh().notes || []).length }));
 
+    /* floors */
+    parts.push(floorsSection(d));
+
     /* settings */
     const grid = numberInput({ key: 'settings.gridSize', label: 'Edit grid size', unit: 'px', min: 1, max: 100, step: 5, decimals: 2, get: () => st().gridSize, set: v => setSet({ gridSize: v }) });
     const tagStart = numberInput({ key: 'settings.tagStart', label: 'Edit tag start number', min: 0, max: 99999, step: 1, integer: true, get: () => st().tagStart, set: v => setSet({ tagStart: v }) });
@@ -1075,6 +1078,62 @@
       if (c) { try { c.focus(); } catch (e) { /* ignore */ } }
     };
     return listEl;
+  }
+
+  /** Building floors (levels): name + elevation (m). Equipment picks one in its Floor field. */
+  function floorsSection(d) {
+    const floors = () => PID.Model.floorsOf(d.settings);
+    const setFloors = list => d.setSettings({ floors: list });
+    const list = listEditor({
+      prefix: 'floor', cls: 'pp-floors', items: floors, empty: 'No floors.',
+      row: (f, i, n) => {
+        const name = textInput({
+          key: `floor.${i}.name`, label: 'Rename floor', aria: 'Floor name', placeholder: 'Floor name',
+          get: () => (floors()[i] || {}).name, set: v => { const l = PID.clone(floors()); if (!l[i]) return; l[i].name = String(v); setFloors(l); },
+        });
+        const elev = numberInput({
+          key: `floor.${i}.elev`, label: 'Edit floor elevation', aria: 'Elevation', unit: 'm', step: 0.5, decimals: 3, min: -50, max: 500,
+          get: () => (floors()[i] || {}).elev, set: v => { const l = PID.clone(floors()); if (!l[i]) return; l[i].elev = +v || 0; setFloors(l); },
+        });
+        const used = () => d.components().filter(c => String((c.props || {}).floor) === String(i)).length;
+        const del = iconBtn('trash', 'Delete floor', () => act('Delete floor', () => {
+          const l = PID.clone(floors());
+          if (l.length <= 1) return;
+          l.splice(i, 1);
+          // keep equipment on the same floor: re-index the floors above, clear the deleted one
+          const moved = c => { // new floor of a component, or null when it stays as it is
+            const v = c && c.type === 'component' ? (c.props || {}).floor : '';
+            if (v === undefined || v === null || v === '' || !(+v >= i)) return null;
+            return +v === i ? '' : String(+v - 1);
+          };
+          for (const c of d.components()) { const v = moved(c); if (v !== null) d.update(c.id, { props: { floor: v } }); }
+          // the floors belong to the project: the closed sheets follow (their items are in the list of sheets)
+          for (const e of (d.data.sheets && d.data.sheets.list) || []) {
+            if (!e || !Array.isArray(e.items)) continue;
+            e.items = e.items.map(c => { const v = moved(c); return v === null ? c : Object.assign({}, c, { props: Object.assign({}, c.props, { floor: v }) }); });
+          }
+          setFloors(l);
+        }), { cls: 'danger', key: `floor.${i}.del` });
+        del.disabled = n <= 1;
+        const count = el('span', { class: 'pp-floor-n', title: 'Equipment on this floor' });
+        bind({ sync() { const k = used(); count.textContent = k ? String(k) : ''; } }).sync();
+        return el('div', { class: 'pp-floor', 'data-index': String(i) }, name, elev, count, del);
+      },
+    });
+    const add = () => {
+      const l = PID.clone(floors());
+      const last = l[l.length - 1];
+      const ord = ['Ground', 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth'][l.length];
+      l.push({ name: ord ? `${ord} floor` : `Floor ${l.length}`, elev: last ? last.elev + 5 : 0 });
+      act('Add floor', () => setFloors(l));
+      syncList(S.bindings, false);
+      list.ppFocus(l.length - 1, 'name');
+    };
+    return section('floors', 'Floors', [
+      list,
+      smallBtn('Add floor', 'plus', add, { cls: 'pp-add', key: 'floor.addBtn' }),
+      hint('Pick a floor for each piece of equipment (Equipment data › Floor). The floor is shown under its tag and sets its elevation in the 3D view.'),
+    ], { actions: [iconBtn('plus', 'Add floor', add, { key: 'floor.add' })], count: floors().length, countFn: () => floors().length });
   }
 
   function revisionsSection(d) {
@@ -1388,7 +1447,7 @@
 
     /* equipment data */
     if (def0.equipment) {
-      const eqRows = EQUIPMENT_KEYS.map(k => {
+      const eqRows = EQUIPMENT_KEYS.filter(k => k !== 'material').map(k => {
         const f = fieldDef(k);
         const label = f.label || k;
         if (k === 'data') {
@@ -1397,11 +1456,45 @@
         const ph = { service: 'e.g. FEED PUMP', designPressure: 'e.g. 10 barg', designTemp: 'e.g. 50 °C', material: 'e.g. SS316' }[k] || '';
         return row(label, textInput({ key: `prop:${k}`, label: `Edit ${label.toLowerCase()}`, placeholder: ph, get: () => prop(k, f), set: v => updProps({ [k]: v }) }));
       });
+      // floor (level) the equipment stands on: shown under the tag on the sheet, sets its elevation in 3D
+      const floorOpts = () => [['', 'Not set (ground)']].concat(PID.Model.floorsOf(d.settings).map((f, i) => [String(i), `${f.name} — ${PID.Model.fmtElev(f.elev)}`]));
+      eqRows.unshift(row('Floor', selectInput({
+        key: 'prop:floor', label: 'Set floor', options: floorOpts(),
+        get: () => { const v = (cur().props || {}).floor; return v === undefined || v === null ? '' : String(v); },
+        set: v => updProps({ floor: v }),
+      }), { tip: 'Floor (level) the equipment stands on. Shown under the tag; places it at that elevation in the 3D view.' }));
+      // capacity (litres) for reactors, filters, vessels and tanks
+      if (PID.Symbols.hasCapacity && PID.Symbols.hasCapacity(def0)) {
+        const capIn = numberInput({
+          key: 'prop:capacity', label: 'Edit capacity', aria: 'Capacity in litres', unit: 'L', min: 0, max: 1e9, step: 100, decimals: 3, allowEmpty: true,
+          placeholder: 'e.g. 2500',
+          get: () => PID.Model.capacityOf(cur()), set: v => updProps({ capacity: v === null || v === undefined ? '' : v }),
+        });
+        const m3 = el('span', { class: 'pp-value pp-cap-m3' });
+        bind({ sync() { const c = PID.Model.capacityOf(cur()); m3.textContent = c === null ? '' : `= ${PID.fmt(c / 1000, 3)} m³`; } }).sync();
+        eqRows.splice(1, 0,
+          row('Capacity', [capIn, m3], { tip: 'Capacity (volume) in litres. Shown under the tag and in the equipment table.' }),
+          trow('Show capacity on sheet', toggle({ key: 'showCapacity', label: 'Toggle capacity label', get: () => cur().showCapacity !== false, set: v => upd({ showCapacity: v }) })));
+      }
       parts.push(section('equipment', 'Equipment data', eqRows));
+
+      /* material of construction */
+      const suggest = (input, list) => {
+        const dl = el('datalist', { id: nextId() }, list.map(v => el('option', { value: v })));
+        input.setAttribute('list', dl.id);
+        return [input, dl];
+      };
+      const mocIn = textInput({ key: 'prop:material', label: 'Edit material of construction', aria: 'Material of construction', placeholder: 'e.g. SS316L, MSGL, Hastelloy C-276', get: () => prop('material'), set: v => updProps({ material: v }) });
+      const linIn = textInput({ key: 'prop:lining', label: 'Edit lining / coating', aria: 'Lining or coating', placeholder: 'e.g. PTFE lined', get: () => prop('lining'), set: v => updProps({ lining: v }) });
+      parts.push(section('moc', 'Material of construction (MOC)', [
+        row('Body MOC', suggest(mocIn, PID.Model.MOC_OPTIONS), { tip: 'Material of the main body / wetted parts. Pick from the list or type any material.' }),
+        row('Lining', suggest(linIn, PID.Model.LINING_OPTIONS), { tip: 'Lining or coating of the wetted surface, if any' }),
+        trow('Show MOC on sheet', toggle({ key: 'showMoc', label: 'Toggle MOC label', get: () => !!cur().showMoc, set: v => upd({ showMoc: v }) }), { tip: 'Adds a “MOC: …” line under the tag' }),
+      ]));
     }
 
     /* remaining symbol fields */
-    const skip = new Set((def0.instrument ? INSTRUMENT_KEYS : []).concat(def0.equipment ? EQUIPMENT_KEYS : []));
+    const skip = new Set((def0.instrument ? INSTRUMENT_KEYS : []).concat(def0.equipment ? EQUIPMENT_KEYS.concat(['capacity', 'floor', 'lining']) : []));
     const extra = (def0.fields || []).filter(f => f && f.key && !skip.has(f.key));
     if (extra.length) parts.push(section('fields', 'Symbol properties', extra.map(f => fieldRow(f, k => prop(k, f), (k, v) => updProps({ [k]: v })))));
 

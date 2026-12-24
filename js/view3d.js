@@ -338,7 +338,7 @@
     if (id === 'vessel.ibc') return 'ibc';
     if (has(/^(vessel\.horizontal|vessel\.drum|separator\.threephase|separator\.decanter)$/)) return 'hdrum';
     if (has(/^(bin\.hopper|silo|separator\.cyclone|dryer\.spray)$/)) return 'cone';
-    if (has(/^(vessel\.vertical|vessel\.reservoir|separator\.gasliquid|scrubber|reactor\.fixedbed|reactor\.fluidized|evaporator|filter\.bag|filter\.cartridge|filter\.generic|separator\.centrifuge|mixer\.agitator)$/)) return 'vvessel';
+    if (has(/^(vessel\.vertical|vessel\.reservoir|separator\.gasliquid|scrubber|reactor\.fixedbed|reactor\.fluidized|evaporator|filter\.bag|filter\.cartridge|filter\.generic|filter\.anfd|separator\.centrifuge|mixer\.agitator)$/)) return 'vvessel';
     if (has(/^hx\.(plate|spiral)$/)) return 'plate';
     if (id === 'hx.aircooler') return 'aircooler';
     if (has(/^tower\.cooling/)) return 'ctower';
@@ -507,7 +507,8 @@
     const id = c.def.id;
     return verticalVessel(c, {
       W, H, base: small ? 0.45 : clamp(H * 0.22, 0.7, 1.6), mat: /filter|centrifuge/.test(id) ? 'stainless' : 'vessel',
-      jacket: id === 'vessel.jacketed', agitator: id === 'mixer.agitator' || id === 'separator.centrifuge',
+      jacket: id === 'vessel.jacketed' || (id === 'filter.anfd' && (c.item.props || {}).jacket !== false),
+      agitator: id === 'mixer.agitator' || id === 'separator.centrifuge' || id === 'filter.anfd',
       noTopPlatform: small, insulated: c.insulated && settings.insulation,
     });
   };
@@ -1469,6 +1470,9 @@
       r.ctx = ctx;
       r.kind = kind;
       r.pos = plan(r.item.x, r.item.y);
+      // floor (level) the equipment stands on: its elevation lifts the whole model
+      r.floor = PID.Model && PID.Model.floorOf ? PID.Model.floorOf(r.item, doc.settings) : { index: 0, elev: 0 };
+      r.pos[1] = r.floor.elev;
       const g = model.kit.build();
       g.updateMatrixWorld(true);
       const bbox = new THREE.Box3().setFromObject(g);
@@ -1484,6 +1488,7 @@
       let moved = false;
       for (let i = 0; i < eqs.length; i++) {
         for (let j = i + 1; j < eqs.length; j++) {
+          if (eqs[i].floor.index !== eqs[j].floor.index) continue; // different floors may share a plan position
           const a = fp(eqs[i]), b = fp(eqs[j]);
           const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) + CLEAR;
           const oz = Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0) + CLEAR;
@@ -1505,7 +1510,7 @@
     const obstacles = [];
     for (const r of eqs) {
       const b = fp(r);
-      r.box = { x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1, y0: Math.max(r.model.base - 0.05, 0.05), y1: r.pos[1] + r.local.y1 };
+      r.box = { x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1, y0: Math.max(r.pos[1] + r.model.base - 0.05, 0.05), y1: r.pos[1] + r.local.y1 };
       obstacles.push(Object.assign({ id: r.id, kind: r.kind, round: !!r.model.kindRound, R: r.model.R || r.model.W / 2, W: r.model.W, D: r.model.D || r.model.W, cx: r.pos[0], cz: r.pos[2] }, r.box)); // shape info: js/walk3d.js plot plan / clash check
     }
     const maxTop = obstacles.reduce((m, b) => Math.max(m, b.y1), 3);
@@ -1868,6 +1873,10 @@
         pos: [center[0], top + 0.45, center[2]],
       });
     }
+    // building floors: steel structure + grating slab under equipment above ground
+    const floorsBuilt = safe(() => floorStructures(eqs, doc.settings), null);
+    if (floorsBuilt) { root.add(floorsBuilt.group); labels.push(...floorsBuilt.labels); }
+
     // aliases (merged drivers) highlight with their machine
     for (const r of Object.values(rec)) {
       if (r.role === 'alias' && objects.has(r.aliasOf)) objects.set(r.id, Object.assign({}, objects.get(r.aliasOf), { id: r.id, alias: r.aliasOf }));
@@ -2128,6 +2137,70 @@
       stats: { equipment: eqs.length, pipes: pipeCount, inline: Object.keys(inlineOn).length, instruments: instr.length },
     };
   }
+  /** Floor structures for equipment standing on floors above ground: per floor one grating slab covering its
+   *  equipment (+ walkway margin), edge beams, columns down to grade, handrails and a ladder. Not pickable. */
+  function floorStructures(eqs, settings) {
+    const byFloor = new Map();
+    for (const r of eqs) {
+      if (!r.floor || r.floor.elev < 0.5) continue;
+      if (!byFloor.has(r.floor.index)) byFloor.set(r.floor.index, []);
+      byFloor.get(r.floor.index).push(r);
+    }
+    if (!byFloor.size) return null;
+    const THREE = T();
+    const floors = PID.Model.floorsOf(settings);
+    const kit = new Kit();
+    const labels = [];
+    const M = 1.2; // walkway around the equipment
+    const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+    byFloor.forEach((list, fi) => {
+      const E = list[0].floor.elev;
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const r of list) {
+        x0 = Math.min(x0, r.pos[0] + r.local.x0); x1 = Math.max(x1, r.pos[0] + r.local.x1);
+        z0 = Math.min(z0, r.pos[2] + r.local.z0); z1 = Math.max(z1, r.pos[2] + r.local.z1);
+      }
+      x0 -= M; x1 += M; z0 -= M; z1 += M;
+      const w = x1 - x0, d = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+      // slab (top at the floor elevation) + edge beams
+      kit.box('grating', w, 0.08, d, cx, E - 0.04, cz);
+      kit.box('struct', w, 0.25, 0.18, cx, E - 0.205, z0 + 0.09); kit.box('struct', w, 0.25, 0.18, cx, E - 0.205, z1 - 0.09);
+      kit.box('struct', 0.18, 0.25, d, x0 + 0.09, E - 0.205, cz); kit.box('struct', 0.18, 0.25, d, x1 - 0.09, E - 0.205, cz);
+      // columns on the perimeter (max ~6 m apart) down to grade, with base plates on concrete pads
+      const nx = Math.max(1, Math.ceil(w / 6)), nz = Math.max(1, Math.ceil(d / 6));
+      const cols = [];
+      for (let i = 0; i <= nx; i++) { const x = x0 + 0.12 + (w - 0.24) * i / nx; cols.push([x, z0 + 0.12], [x, z1 - 0.12]); }
+      for (let k = 1; k < nz; k++) { const z = z0 + 0.12 + (d - 0.24) * k / nz; cols.push([x0 + 0.12, z], [x1 - 0.12, z]); }
+      for (const [x, z] of cols) {
+        kit.box('struct', 0.2, E - 0.08, 0.2, x, (E - 0.08) / 2, z);
+        kit.box('concrete', 0.55, 0.15, 0.55, x, 0.075, z);
+      }
+      // handrails (knee + top rail) with posts
+      const rail = (a, b) => {
+        kit.rod('struct', 0.022, V3(a[0], E + 1.05, a[1]), V3(b[0], E + 1.05, b[1]), 6);
+        kit.rod('struct', 0.018, V3(a[0], E + 0.55, a[1]), V3(b[0], E + 0.55, b[1]), 6);
+        const L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / 1.8));
+        for (let i = 0; i <= n; i++) {
+          const x = a[0] + (b[0] - a[0]) * i / n, z = a[1] + (b[1] - a[1]) * i / n;
+          kit.rod('struct', 0.022, V3(x, E, z), V3(x, E + 1.05, z), 6);
+        }
+      };
+      const xi = x0 + 0.05, xa = x1 - 0.05, zi = z0 + 0.05, za = z1 - 0.05;
+      // front edge stops short of the left corner: gap for the ladder
+      rail([xi, zi], [xa, zi]); rail([xa, zi], [xa, za]); rail([xa, za], [xi + 1.0, za]); rail([xi, za], [xi, zi]);
+      // ladder up the front-left edge
+      const lx = xi + 0.5, lz = za + 0.25;
+      kit.rod('struct', 0.02, V3(lx - 0.22, 0, lz), V3(lx - 0.22, E + 1.05, lz), 6);
+      kit.rod('struct', 0.02, V3(lx + 0.22, 0, lz), V3(lx + 0.22, E + 1.05, lz), 6);
+      for (let y = 0.3; y < E; y += 0.3) kit.rod('struct', 0.012, V3(lx - 0.22, y, lz), V3(lx + 0.22, y, lz), 5);
+      const f = floors[fi] || { name: `Floor ${fi}`, elev: E };
+      labels.push({ id: `floor:${fi}`, tag: f.name, desc: PID.Model.fmtElev(E), major: true, connector: true, pos: [x0 + 0.3, E + 1.3, z1 - 0.1] });
+    });
+    const group = kit.build();
+    group.name = 'floors';
+    return { group, labels };
+  }
+
   function sp_cleanup(list) { for (const p of list) delete p._sig3; }
 
   /** Tube along an orthogonal polyline with elbows. */

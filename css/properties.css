@@ -677,3 +677,8 @@ textarea.pp-input { min-height: 44px; padding: 5px 7px; font-size: 12px; line-he
 @container (min-width: 400px) {
   .pp { --pp-label-w: 112px; }
 }
+
+/* floors (levels) list */
+.pp-floor { display: grid; grid-template-columns: minmax(0, 1fr) 92px 18px auto; align-items: center; gap: 5px; padding: 3px 0; }
+.pp-floor .icon-btn.sm { width: 22px; height: 22px; }
+.pp-floor-n { font-size: 11px; color: var(--text-dim); text-align: center; font-variant-numeric: tabular-nums; }

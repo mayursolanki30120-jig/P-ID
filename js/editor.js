@@ -28,6 +28,10 @@
   const FIT_MARGIN = 28;           // screen px around the paper on zoom-to-fit
   const DRAG_PX = 3;               // press -> drag threshold (screen px); touch uses DRAG_PX_TOUCH
   const DRAG_PX_TOUCH = 8;
+  const HOLD_MS = 450;             // press and hold this long (nearly) still: switch to the Hand (pan) tool
+  const HOLD_FRAME_MS = 50;        // the hold is timed in drawn frames; a slow frame counts as this at most
+  const HOLD_SLOP = 8;             // a held mouse may wobble this far (screen px); touch uses HOLD_SLOP_TOUCH
+  const HOLD_SLOP_TOUCH = 14;
   const MAGNET_PX = 8;             // port / free pipe end magnet radius (screen px)
   const ALIGN_PX = 6;              // smart alignment guides (screen px)
   const PORT_SNAP_PX = 10;         // Editor.snap(): port radius
@@ -57,7 +61,7 @@
     selection: [],
     hoverId: null,
     gesture: null,
-    pointers: new Map(), pinch: null,
+    pointers: new Map(), pinch: null, hold: null, handBadge: null,
     pendingMove: null, moveRaf: 0, overlayRaf: 0, gridRaf: 0, cursorRaf: 0,
     lastClient: null, pointerInside: false,
     spaceDown: false,
@@ -812,7 +816,8 @@
   }
   function endGesture() {
     st.gesture = null;
-    if (st.svg) st.svg.classList.remove('gesturing');
+    if (st.svg) st.svg.classList.remove('gesturing', 'hand-pan');
+    if (!(st.toolName === 'pan' && st.toolOpts && st.toolOpts.fromHold)) hideHandBadge();
     document.body.classList.remove('pid-dragging');
     clearLayer(ov('guides'));
     clearLayer(ov('marquee'));
@@ -1424,8 +1429,23 @@
 
   const PanTool = {
     cursor: 'grab',
-    hint: 'Drag to pan · Ctrl+wheel or pinch to zoom · Esc returns to Select',
-    pointerDown(ev) { beginGesture(panGesture(ev)); },
+    hint: () => (st.toolOpts && st.toolOpts.fromHold
+      ? 'Hand: drag to move the drawing · click without dragging or press Esc to go back to Select'
+      : 'Drag to pan · Ctrl+wheel or pinch to zoom · Esc returns to Select'),
+    activate(opts) { if (opts && opts.fromHold) showHandBadge(st.lastClient); },
+    deactivate() { hideHandBadge(); },
+    pointerDown(ev) {
+      const g = panGesture(ev);
+      const sx = ev.clientX, sy = ev.clientY, thr = ev.pointerType === 'touch' ? DRAG_PX_TOUCH : DRAG_PX;
+      // Hand entered by press-and-hold: a click without dragging returns to Select
+      if (st.toolOpts && st.toolOpts.fromHold) {
+        g.hand = true;
+        g.up = e => { if (Math.hypot(e.clientX - sx, e.clientY - sy) < thr) setTool('select'); };
+      }
+      beginGesture(g);
+    },
+    pointerMove(ev) { if (st.toolOpts && st.toolOpts.fromHold) showHandBadge({ x: ev.clientX, y: ev.clientY }); },
+    pointerLeave() { if (st.toolOpts && st.toolOpts.fromHold) hideHandBadge(); },
     keyDown(ev) {
       if (ev.key === 'Escape') { setTool('select'); return true; }
       return false;
@@ -1450,7 +1470,7 @@
     flushNudge();
     if (ev.button > 1) return; // right button: 'contextmenu'; back / forward buttons: ignored
     st.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, type: ev.pointerType });
-    if (ev.pointerType === 'touch' && st.pointers.size >= 2) { ev.preventDefault(); startPinch(); return; }
+    if (ev.pointerType === 'touch' && st.pointers.size >= 2) { clearHold(); ev.preventDefault(); startPinch(); return; }
     if (st.gesture) return; // another button while dragging
     ev.preventDefault(); // no text selection, native drag or middle-click autoscroll
     focusCanvas();
@@ -1458,6 +1478,72 @@
     try { st.svg.setPointerCapture(ev.pointerId); } catch (e) { /* not capturable */ }
     if (ev.button === 1 || (ev.button === 0 && st.spaceDown)) { beginGesture(panGesture(ev)); return; }
     callTool('pointerDown', ev, ctx);
+    armHold(ev);
+  }
+
+  /* Press and hold (mouse or touch) on the sheet with the Select tool: after HOLD_MS without moving, the press turns
+   * into a hand (pan) drag — the cursor becomes a palm and dragging moves the drawing. Releasing ends it. */
+  function armHold(ev) {
+    clearHold();
+    const holdMs = PID.Editor.holdMs;
+    if (!isFinite(holdMs) || st.toolName !== 'select' || ev.button !== 0 || st.pointers.size !== 1) return;
+    const thr = ev.pointerType === 'touch' ? HOLD_SLOP_TOUCH : HOLD_SLOP;
+    const h = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, thr, type: ev.pointerType, held: 0, sx: ev.clientX, sy: ev.clientY };
+    // Timed in drawn frames, not with a timer: browsers hand over mouse moves once per frame, so on a busy page a timer
+    // can run out before moves that were already made, and a normal drag would turn into a pan.
+    let last = performance.now();
+    const tick = () => {
+      if (st.hold !== h || !st.pointers.has(h.id) || st.pinch) return;
+      const now = performance.now();
+      h.held += Math.min(now - last, HOLD_FRAME_MS);
+      last = now;
+      if (h.held < holdMs) { h.raf = requestAnimationFrame(tick); return; }
+      st.hold = null;
+      const at = st.lastClient || { x: h.x, y: h.y };
+      // Hand tool stays on after release; setTool cancels the pending press (a small wobble-drag is restored)
+      setTool('pan', { fromHold: true });
+      const g = panGesture({ clientX: at.x, clientY: at.y });
+      g.hand = true;
+      beginGesture(g);
+      if (st.svg) st.svg.classList.add('hand-pan');
+      showHandBadge(at);
+      if (h.type === 'touch' && navigator.vibrate) { try { navigator.vibrate(12); } catch (e) { /* ignore */ } }
+    };
+    h.raf = requestAnimationFrame(tick);
+    st.hold = h;
+  }
+  const PALM_SVG = '<svg viewBox="0 0 24 24" width="30" height="30" fill="#fff" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11.5V4a1.5 1.5 0 0 1 3 0v7.5M14 11.5V5.5a1.5 1.5 0 0 1 3 0V12M17 12V8.5a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-7 7h-1.2a7 7 0 0 1-5.6-2.8L3.4 15.5a1.6 1.6 0 0 1 2.4-2.1L8 15.5"/></svg>';
+  /** Large palm next to the pointer while the press-and-hold hand is active. */
+  function showHandBadge(at) {
+    if (!st.wrap) return;
+    let b = st.handBadge;
+    if (!b) {
+      b = st.handBadge = document.createElement('div');
+      b.className = 'hand-badge';
+      b.innerHTML = PALM_SVG;
+      st.wrap.appendChild(b);
+    }
+    moveHandBadge(at);
+    b.classList.add('on');
+  }
+  function moveHandBadge(at) {
+    const b = st.handBadge;
+    if (!b || !st.wrap || !at) return;
+    b.classList.add('on');
+    const r = st.wrap.getBoundingClientRect();
+    b.style.transform = `translate(${Math.round(at.x - r.left - 21)}px, ${Math.round(at.y - r.top - 21)}px)`;
+  }
+  function hideHandBadge() { if (st.handBadge) st.handBadge.classList.remove('on'); }
+  function clearHold() {
+    if (st.hold) { cancelAnimationFrame(st.hold.raf); st.hold = null; }
+  }
+  /** A real move cancels a pending hold (the press is a normal drag then); a smaller one starts its time again. */
+  function holdMoved(ev) {
+    const h = st.hold;
+    if (!h || h.id !== ev.pointerId) return;
+    if (Math.hypot(ev.clientX - h.x, ev.clientY - h.y) >= h.thr) { clearHold(); return; }
+    if (Math.hypot(ev.clientX - h.sx, ev.clientY - h.sy) >= DRAG_PX) { h.sx = ev.clientX; h.sy = ev.clientY; h.held = 0; }
   }
 
   function onPointerMove(ev) {
@@ -1465,6 +1551,7 @@
     st.pointerInside = true;
     const p = st.pointers.get(ev.pointerId);
     if (p) { p.x = ev.clientX; p.y = ev.clientY; }
+    holdMoved(ev);
     if (st.pinch) { updatePinch(); return; }
     st.pendingMove = ev;
     if (!st.moveRaf) st.moveRaf = requestAnimationFrame(flushMove);
@@ -1477,7 +1564,7 @@
     if (!ev || !st.doc) return;
     const ctx = makeCtx(ev);
     emitCursor(ctx.world);
-    if (st.gesture) { const g = st.gesture; safe(() => g.move(ev, ctx)); return; }
+    if (st.gesture) { const g = st.gesture; if (g.hand) moveHandBadge({ x: ev.clientX, y: ev.clientY }); safe(() => g.move(ev, ctx)); return; }
     callTool('pointerMove', ev, ctx);
   }
 
@@ -1485,6 +1572,7 @@
     try { if (st.svg.hasPointerCapture(ev.pointerId)) st.svg.releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
   }
   function onPointerUp(ev) {
+    clearHold();
     st.pointers.delete(ev.pointerId);
     if (st.pinch) { if (st.pointers.size < 2) st.pinch = null; releaseCapture(ev); return; }
     if (st.pendingMove) flushMove();
@@ -1500,6 +1588,7 @@
     if (ev.button === 0 || ev.pointerType !== 'mouse') callTool('pointerUp', ev, ctx);
   }
   function onPointerCancel(ev) {
+    clearHold();
     st.pointers.delete(ev.pointerId);
     if (st.pinch && st.pointers.size < 2) st.pinch = null;
     st.pendingMove = null;
@@ -3372,6 +3461,7 @@
     registerTool, setTool, getTool, startPlacing, dropSymbol,
 
     // selection
+    holdMs: HOLD_MS, // press-and-hold time of the Hand; Infinity = off (the browser tests: a slow test computer holds the button too)
     select, clearSelection, selectedItems, isSelected, selectAll,
 
     // overlay / helpers for tools (pipes.js)

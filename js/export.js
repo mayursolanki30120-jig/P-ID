@@ -857,7 +857,7 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
         service: propText(it, def, /^(service|duty)$/i, /service|duty/i),
         pressure: propText(it, def, /^(designpressure|design_pressure|dp|pdesign|pressure)$/i, /design\s*press|pressure/i),
         temp: propText(it, def, /^(designtemp|designtemperature|design_temp|dt|tdesign|temp|temperature)$/i, /design\s*temp|temperature/i),
-        material: propText(it, def, /^(material|moc|mat|materialofconstruction)$/i, /material|m\.?o\.?c/i),
+        material: [propText(it, def, /^(material|moc|mat|materialofconstruction)$/i, /material|m\.?o\.?c/i), (it.props || {}).lining && !/^none$/i.test(it.props.lining) ? it.props.lining : ''].filter(Boolean).join(' + '),
       };
     });
   }
@@ -1006,7 +1006,7 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
       columns: [
         { key: 'tag', label: 'Tag', mono: true }, { key: 'desc', label: 'Description', wide: true }, { key: 'type', label: 'Type' },
         { key: 'service', label: 'Service' }, { key: 'pressure', label: 'Design pressure' }, { key: 'temp', label: 'Design temp.' },
-        { key: 'material', label: 'Material' },
+        { key: 'material', label: 'MOC' },
       ],
       rows: d => equipmentRows(d),
     },

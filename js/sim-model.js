@@ -471,7 +471,8 @@
           const ht = num((/height[^:\n]*:\s*([\d.,]+)\s*(mm|m)\b/i.exec(data) || [])[1], NaN);
           const htUnit = (/height[^:\n]*:\s*[\d.,]+\s*(mm|m)\b/i.exec(data) || [])[1];
           const id = c.def.id;
-          r.cap = isNum(cap) && cap > 0 ? cap : /^column\./.test(id) ? 15 : /^reactor\./.test(id) ? 5 : /^tank\./.test(id) ? 25 : /ibc/.test(id) ? 1 : 8;
+          const capL = PID.Model && PID.Model.capacityOf ? PID.Model.capacityOf(c.item) : null; // Capacity field, litres
+          r.cap = capL !== null ? capL / 1000 : isNum(cap) && cap > 0 ? cap : /^column\./.test(id) ? 15 : /^reactor\./.test(id) ? 5 : /^tank\./.test(id) ? 25 : /ibc/.test(id) ? 1 : 8;
           r.height = isNum(ht) && ht > 0 ? (htUnit === 'mm' ? ht / 1000 : ht) : /^column\./.test(id) ? 12 : /horizontal|drum/.test(id) ? 2 : 3;
           r.hydro = 0.0981 * r.height;                     // bar of liquid head at 100 % level
           const bb = c.bbox;
