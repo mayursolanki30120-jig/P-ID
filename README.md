@@ -169,6 +169,21 @@ toolbar **Check** button (its badge shows the number of errors and warnings), **
 * The checker looks at the drawing, not at the process. For a review of the design itself (spare pumps, alarms, relief
   destinations, HAZOP-style what-ifs) press **Review** in the Check panel; see *Design review* in section 8.
 
+### Title block and border templates
+
+**Sheets ▸ Title block templates…**, or *Template* under *Title block* in Properties:
+
+* Choose *Standard*, *ISO style, 180 mm wide*, *Client and contractor* or *Strip along the bottom*, for this sheet or for all
+  sheets. **For new projects** makes a template the start of every new drawing.
+* **New template…**, **Adapt…** and **Edit** open the designer. Click a cell to set its caption, text, size and alignment, or
+  put a logo in it. *Insert a field* adds values such as `{drawingNo}` or `{rev}` that are filled in from the drawing.
+  Drag the lines to change widths and heights (whole millimetres). A cell at the end of a row can be several rows high.
+* *Own fields* (contract no., client document no., …) appear in Properties and are shared by the sheets of a project.
+* The revision table can go above or left of the block, with your own columns. The border can have its own margins (for
+  example 20 mm on the left for filing), line width and centring marks.
+* Keep one template for each client: **Export** and **Import…** move them to other computers. If a new block covers items,
+  you are told how many. DXF files leave logos out (the format has no pictures).
+
 ### Clean layouts: smart placement and "Tidy up layout"
 
 Items that the app adds to a drawing for you (Check fixes, assistant edits, review suggestions) look for room instead of
@@ -507,6 +522,8 @@ components panel below 760 px); open them again with `Ctrl+Shift+B` / `Ctrl+B`. 
   or the same app opened from a different folder, starts empty.
 - Clearing the browser's site data or history for local files **deletes your projects**.
 - Two tabs can work at the same time; changes made in one tab are shown in the other.
+- Your title block templates are stored in the same place. They are not part of the project backup: use **Export library…**
+  in *Title block templates*. A drawing always contains the template it uses.
 - **Help ▸ Storage and backup status…** shows where your projects are stored, how much space they use, whether the browser
   protects them from clean-up and when you last backed up. The app asks the browser to keep its storage, warns when it is
   over 80 % full, and reminds you to back up when projects have changed and the last backup is more than 14 days old.

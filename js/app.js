@@ -222,6 +222,7 @@
     ['Process data', 'ProcData', 'Preparing the process calculations…'],  // js/procdata*.js: Calc tab, stream table, line sizing
     ['Tag registry', 'Tags', 'Loading the tag registry…'],  // js/tags*.js: naming rules, reserved and retired tags
     ['Layers', 'Layers', 'Loading the layers…'],  // js/layers*.js: Layers panel, layer states
+    ['Title blocks', 'TitleBlocks', 'Loading the title blocks…'],  // js/titleblock*.js: title block and border templates
     ['Piping classes', 'Specs', 'Loading the piping classes…'],  // js/specs*.js: piping classes, rating and spec-break checks
     ['Documents', 'Docs', 'Preparing the engineering documents…'],  // js/docs*.js: datasheets, lists, loop sheets, HAZOP
     ['Data exchange', 'Exchange', 'Preparing import and export…'],  // js/exchange*.js: DEXPI, DXF, glTF/OBJ, underlay, backup

@@ -1152,6 +1152,17 @@ best of it; `count` is `stats.items` of the record. `inspect(migrate(x)).ok` alw
 - `Health.checkAll()` inspects every project and version; `Exchange.collectBackup()` returns `missing`.
 Tests: `model-inspect` (unit), `recovery.spec` (browser).
 
+### 17.7 Title block templates (`js/titleblock-lib.js`, `js/titleblock.js`)
+- `sheet.tbTemplate` holds the whole template (data in mm on paper; format in the head of titleblock-lib.js). Absent or null =
+  the standard block of sheet.js, drawn exactly as before. `Model.migrate` cleans it with `TitleBlockLib.normalize` (only
+  `data:image/…;base64` logos up to 300 kB; reserved field keys refused).
+- `TitleBlockLib.grid(t)` places the cells; `fixSpans` guarantees that they never overlap. `fill` resolves `{field}`.
+- `Sheet.layout` uses `templateLayout` and returns `mm` (one template millimetre in drawing units); `Sheet.drawTemplate` draws.
+  Values of own fields are ordinary keys of `sheet.titleBlock`; sheets.js shares them between sheets like the company.
+- `PID.TitleBlocks`: `open()`, `design(t, onSave)`, `apply(t, {all})`, `library()`, `store(t)`, `defaultTemplate()` (used by
+  `Projects.create`), `importFile(file)`. Library: Store meta key `titleblock.library`.
+Tests: `titleblock-lib` (unit), `titleblock.spec` (browser).
+
 ## 18. Piping classes (`js/specs-lib.js`, `js/specs.js`)
 
 - `PID.SpecLib` is pure logic with no DOM: `STARTERS`, `normalizeClass`, `normalizeSettings`, `allowable(cls, T)`

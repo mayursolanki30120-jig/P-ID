@@ -165,9 +165,13 @@
     return clamp(Math.sqrt((W * H) / (1587 * 1123)), 0.85, 1.6);
   }
 
+  const templateOf = sh => (sh.tbTemplate && Array.isArray(sh.tbTemplate.rows) ? sh.tbTemplate : null);
+
+  /** Distances from the paper edge, [left, top, right, bottom]: `frame` = the border, `outer` = the zone strip around it. */
   function margins(sh) {
-    const z = sizeFactor(sh);
-    return { outer: 3.5 * MM * z, frame: 9 * MM * z, z };
+    const z = sizeFactor(sh), t = templateOf(sh), own = t && t.border.margins;
+    if (own) return { frame: own.map(m => m * MM), outer: own.map(m => Math.max(1.5, m - 5) * MM), z };
+    return { outer: Array(4).fill(3.5 * MM * z), frame: Array(4).fill(9 * MM * z), z };
   }
 
   /** Drawable frame rect inside the border. */
@@ -175,7 +179,7 @@
     const sh = sheetOf(doc);
     const W = +sh.width || 1587, H = +sh.height || 1123;
     const m = margins(sh).frame;
-    return { x: m, y: m, w: Math.max(10, W - 2 * m), h: Math.max(10, H - 2 * m) };
+    return { x: m[0], y: m[1], w: Math.max(10, W - (m[0] + m[2])), h: Math.max(10, H - (m[1] + m[3])) };
   }
 
   /** Title block scale: title block width = clamp(0.22 × frame width, 440, 760); everything inside scales with it. */
@@ -198,6 +202,30 @@
     return clamp(Math.max(REV_MIN_ROWS, n), REV_MIN_ROWS, maxRows);
   }
 
+  /** Title block and revision table of a template: {titleBlock, revisions, mm}. `mm` = a template millimetre in drawing
+   *  units; it is smaller than on paper only when the sheet has no room for the block. */
+  function templateLayout(sh, t, fr) {
+    const right = fr.x + fr.w, bottom = fr.y + fr.h, g = PID.TitleBlockLib.grid(t);
+    const mm = MM * Math.min(1, t.full ? 1 : fr.w / (t.width * MM), fr.h * 0.6 / (g.h * MM));
+    const h = g.h * mm, n = (sh.revisions || []).length, side = t.rev.place === 'left';
+    let w = t.full ? fr.w : t.width * mm, revisions = null;
+    const rh = t.rev.h * mm, most = Math.max(1, Math.floor((side ? h : fr.h * 0.35) / rh) - 1);
+    const table = { rh, cols: t.rev.cols.map(c => [c.caption, c.key, c.w / t.rev.cols.reduce((a, x) => a + x.w, 0), c.key === 'description' ? 'start' : 'center']) };
+    if (side) {
+      const rw = t.full ? fr.w * 0.3 : Math.min(120 * mm, fr.w - w);
+      if (rw > 60 * mm) {
+        if (t.full) w -= rw;
+        revisions = Object.assign({ x: right - w - rw, y: bottom - h, w: rw, h, rows: most }, table);
+      }
+    }
+    const titleBlock = { x: right - w, y: bottom - h, w, h };
+    if (!revisions && t.rev.place !== 'none') {
+      const rows = Math.min(Math.max(t.rev.rows, n), Math.max(t.rev.rows, most)), rw = Math.min(w, t.width * mm);
+      revisions = Object.assign({ x: right - rw, y: titleBlock.y - (rows + 1) * rh, w: rw, h: (rows + 1) * rh, rows }, table);
+    }
+    return { titleBlock, revisions, mm };
+  }
+
   /** {paper, frame, titleBlock, revisions, legend, header, k}. Hidden parts are null. */
   function layout(doc) {
     const sh = sheetOf(doc);
@@ -208,7 +236,12 @@
     const bottom = fr.y + fr.h;
     let titleBlock = null, revisions = null, legend = null, header = null;
     let colTop = bottom; // top of the title block + revision stack
-    if (sh.showTitleBlock !== false) {
+    const own = templateOf(sh);
+    let mm = MM;
+    if (sh.showTitleBlock !== false && own) {
+      ({ titleBlock, revisions, mm } = templateLayout(sh, own, fr));
+      colTop = Math.min(titleBlock.y, revisions ? revisions.y : bottom);
+    } else if (sh.showTitleBlock !== false) {
       const h = Math.min(TB_H * k, fr.h);
       titleBlock = { x: right - tbW, y: bottom - h, w: tbW, h };
       const rows = revisionRows(sh, fr, k);
@@ -227,7 +260,7 @@
       const w = (legend ? legend.x : right) - fr.x;
       header = { x: fr.x, y: fr.y, w, h: 46 * hk };
     }
-    return { paper: { x: 0, y: 0, w: W, h: H }, frame: fr, titleBlock, revisions, legend, header, k };
+    return { paper: { x: 0, y: 0, w: W, h: H }, frame: fr, titleBlock, revisions, legend, header, k, mm };
   }
 
   /* ================================================================================================================
@@ -262,22 +295,22 @@
   function drawFrame(g, sh, L) {
     const fr = L.frame;
     const W = L.paper.w, H = L.paper.h;
-    const { outer, z } = margins(sh);
+    const { outer: [oL, oT, oR, oB], z } = margins(sh), own = templateOf(sh);
     const ink = S('g', { class: 'sheet-frame', 'data-role': 'frame', stroke: INK, fill: 'none' });
     g.appendChild(ink);
     if (sh.showZones !== false) {
-      const o = { x: outer, y: outer, w: W - 2 * outer, h: H - 2 * outer };
+      const o = { x: oL, y: oT, w: W - (oL + oR), h: H - (oT + oB) };
       rect(ink, o, 0.6);
       const zg = S('g', { class: 'sheet-zones', fill: INK, stroke: 'none', 'text-anchor': 'middle' });
-      const size = clamp((fr.x - outer) * 0.5, 7, 13);
+      const size = clamp((fr.y - oT) * 0.5, 7, 13);
       const nx = Math.max(2, Math.round(W / (50 * MM) / 2) * 2);
       const ny = Math.max(2, Math.round(H / (50 * MM) / 2) * 2);
       const zw = fr.w / nx, zh = fr.h / ny;
       const ticks = S('g', { class: 'sheet-ticks', stroke: INK, 'stroke-width': 0.6 });
-      const midTop = (outer + fr.y) / 2;
-      const midBot = (H - outer + fr.y + fr.h) / 2;
-      const midL = (outer + fr.x) / 2;
-      const midR = (W - outer + fr.x + fr.w) / 2;
+      const midTop = (oT + fr.y) / 2;
+      const midBot = (H - oB + fr.y + fr.h) / 2;
+      const midL = (oL + fr.x) / 2;
+      const midR = (W - oR + fr.x + fr.w) / 2;
       for (let i = 0; i < nx; i++) {
         const cx = fr.x + zw * (i + 0.5);
         const label = String(i + 1);
@@ -285,8 +318,8 @@
         text(zg, cx, midBot + size * 0.36, label, { size, anchor: 'middle' });
         if (i > 0) {
           const x = fr.x + zw * i;
-          vline(ticks, x, outer, fr.y, 0.6);
-          vline(ticks, x, fr.y + fr.h, H - outer, 0.6);
+          vline(ticks, x, oT, fr.y, 0.6);
+          vline(ticks, x, fr.y + fr.h, H - oB, 0.6);
         }
       }
       for (let j = 0; j < ny; j++) {
@@ -296,8 +329,8 @@
         text(zg, midR, cy + size * 0.36, label, { size, anchor: 'middle' });
         if (j > 0) {
           const y = fr.y + zh * j;
-          hline(ticks, outer, fr.x, y, 0.6);
-          hline(ticks, fr.x + fr.w, W - outer, y, 0.6);
+          hline(ticks, oL, fr.x, y, 0.6);
+          hline(ticks, fr.x + fr.w, W - oR, y, 0.6);
         }
       }
       // centring marks (ISO 5457): heavy strokes from the trimmed edge into the frame at the middle of each side
@@ -308,10 +341,10 @@
       hline(cm, 0, fr.x + into, H / 2, 1.4);
       hline(cm, fr.x + fr.w - into, W, H / 2, 1.4);
       ink.appendChild(ticks);
-      ink.appendChild(cm);
+      if (!own || own.border.centring) ink.appendChild(cm);
       ink.appendChild(zg);
     }
-    if (sh.showBorder !== false) rect(ink, fr, 1.6);
+    if (sh.showBorder !== false) rect(ink, fr, own ? own.border.line * MM : 1.6);
   }
 
   /* ================================================================================================================
@@ -401,11 +434,45 @@
     rect(ruling, r, 1.2);
   }
 
+  /** The title block of a template (js/titleblock-lib.js) in box r; `mm` = one millimetre. opts.empty: placeholders stay. */
+  function drawTemplate(g, sh, t, r, mm, opts = {}) {
+    const blk = S('g', { class: 'sheet-titleblock', 'data-role': 'title-block' });
+    const ruling = S('g', { stroke: INK, fill: 'none' }), txt = S('g', { fill: INK, stroke: 'none' });
+    blk.append(S('rect', { x: r.x, y: r.y, width: r.w, height: r.h, fill: PAPER, stroke: 'none' }), ruling, txt);
+    g.appendChild(blk);
+    for (const q of PID.TitleBlockLib.grid(t, r.w / mm).cells) {
+      const c = q.cell, x = r.x + q.x * mm, y = r.y + q.y * mm, w = q.w * mm, h = q.h * mm, pad = Math.min(1.2 * mm, w / 8), cap = 1.6 * mm;
+      if (q.x > 0.01) vline(ruling, x, y, y + h, 0.7);
+      if (q.y > 0.01) hline(ruling, x, x + w, y, 0.7);
+      if (c.caption) fitText(txt, x + pad * 0.8, y + cap + 0.4 * mm, c.caption, w - 1.6 * pad, { size: cap, fill: INK, cls: 'tb-cap', minRatio: 0.6 });
+      const top = c.caption ? cap + 0.7 * mm : 0.4 * mm, room = h - top - 0.4 * mm, wide = w - 2 * pad;
+      if (c.image) {
+        if (room > 0 && wide > 0) txt.appendChild(S('image', { href: c.image, x: x + pad, y: y + top, width: wide, height: room, preserveAspectRatio: 'xMidYMid meet' }));
+        continue;
+      }
+      let s = opts.empty ? c.text : PID.TitleBlockLib.fill(c.text, sh);
+      if (c.upper) s = up(s);
+      const lines = scale => (c.wrap ? wrap(s, c.size * mm * scale, wide, c.bold).map(t => ({ t, size: c.size * mm * scale, bold: c.bold }))
+        : s.split('\n').map((t, i) => ({ t, size: c.size * mm * scale * (i ? 0.8 : 1), bold: c.bold && !i }))).filter(l => l.t.trim());
+      const high = l => l.reduce((a, o) => a + o.size * 1.2, 0);
+      let scale = 1, l = lines(1);
+      while (high(l) > room && scale > 0.4) { scale -= 0.05; l = lines(scale); }
+      let yy = y + top + (room - high(l)) / 2;
+      const tx = c.align === 'center' ? x + w / 2 : c.align === 'right' ? x + w - pad : x + pad;
+      for (const o of l) {
+        fitText(txt, tx, yy + o.size * 0.95, o.t, wide, { size: o.size, bold: o.bold, anchor: { left: 'start', center: 'middle', right: 'end' }[c.align], fill: INK, minRatio: 0.6, cls: 'tb-val' });
+        yy += o.size * 1.2;
+      }
+    }
+    rect(ruling, r, 1.4);
+    return blk;
+  }
+
   /* ================================================================================================================
    * Revision table (ISO style: header row next to the title block, revisions growing upward, newest on top)
    * ============================================================================================================== */
 
-  const REV_COLS = [['REV', 'rev', 0.08, 'center'], ['DATE', 'date', 0.15, 'center'], ['DESCRIPTION', 'description', 0.44, 'start'],
+  const REV_COLUMNS = [['REV', 'rev', 0.08, 'center'], ['DATE', 'date', 0.15, 'center'], ['DESCRIPTION', 'description', 0.44, 'start'],
     ['BY', 'by', 0.11, 'center'], ['CHK', 'checked', 0.11, 'center'], ['APPR', 'approved', 0.11, 'center']];
 
   function drawRevisions(g, sh, r, k) {
@@ -414,7 +481,8 @@
     const txt = S('g', { fill: INK, stroke: 'none' });
     blk.append(S('rect', { x: r.x, y: r.y, width: r.w, height: r.h, fill: PAPER, stroke: 'none' }), ruling, txt);
     g.appendChild(blk);
-    const rh = REV_ROW * k;
+    const rh = r.rh || REV_ROW * k, REV_COLS = r.cols || REV_COLUMNS;
+    if (r.rh) k = r.rh / REV_ROW;
     const revs = (Array.isArray(sh.revisions) ? sh.revisions : []).filter(v => v && typeof v === 'object');
     const shown = revs.slice(Math.max(0, revs.length - r.rows)); // newest ones when there are too many
     const xs = [];
@@ -834,7 +902,7 @@
     if (L.header) safe('equipment header', () => drawHeader(ink, L.header, L.frame, headerData(doc)));
     if (L.legend) safe('legend', () => drawLegend(ink, doc, L.legend, L.k, legendData(doc)));
     if (L.revisions) safe('revision table', () => drawRevisions(ink, sh, L.revisions, L.k));
-    if (L.titleBlock) safe('title block', () => drawTitleBlock(ink, sh, L.titleBlock, L.k));
+    if (L.titleBlock) safe('title block', () => (templateOf(sh) ? drawTemplate(ink, sh, templateOf(sh), L.titleBlock, L.mm) : drawTitleBlock(ink, sh, L.titleBlock, L.k)));
     return root;
   }
 
@@ -1026,5 +1094,5 @@
     return renderNote(item);
   }
 
-  PID.Sheet = { render, attach, renderBlock, frame, layout, isaMeaning, legendData, headerData };
+  PID.Sheet = { render, attach, drawTemplate, drawRevisions, templateLayout, renderBlock, frame, layout, isaMeaning, legendData, headerData };
 })(window.PID);

@@ -249,7 +249,9 @@
     for (const sh of list(d)) m.set(sh.id || '_', JSON.stringify([sh.items, sh.sheet]));
     return m;
   }
-  const pickTB = sh => { const tb = tbOf(sh); const o = {}; SHARED_TB.forEach(k => { o[k] = str(tb[k]); }); return o; };
+  // the own fields of a title block template (contract no. …) go with company, client and project
+  const sharedKeys = sh => SHARED_TB.concat(((sh && sh.tbTemplate && sh.tbTemplate.fields) || []).map(f => f.key));
+  const pickTB = sh => { const tb = tbOf(sh); const o = {}; sharedKeys(sh).forEach(k => { o[k] = str(tb[k]); }); return o; };
 
   function noteState(d) {
     st.lastActive = activeId(d);
@@ -281,12 +283,12 @@
     const s = store(d);
     if (!s || !st.lastTB || st.lastActive !== s.active) return;
     const now = pickTB(d.sheet);
-    for (const k of SHARED_TB) {
-      if (now[k] === st.lastTB[k]) continue;
+    for (const k of Object.keys(now)) {
+      if (now[k] === str(st.lastTB[k])) continue;
       for (const e of s.list) {
         if (e.id === s.active || !e.sheet) continue;
         const tb = isObj(e.sheet.titleBlock) ? e.sheet.titleBlock : (e.sheet.titleBlock = {});
-        if (str(tb[k]) === st.lastTB[k] || !str(tb[k]).trim()) tb[k] = now[k];
+        if (str(tb[k]) === str(st.lastTB[k]) || !str(tb[k]).trim()) tb[k] = now[k];
       }
     }
   }
@@ -1201,6 +1203,7 @@
       cmd('sheets.duplicate', 'Duplicate sheet', 'duplicate'),
       cmd('sheets.rename', 'Rename sheet…', 'edit'),
       cmd('sheets.properties', 'Sheet properties…', 'settings'),
+      cmd('sheets.titleBlocks', 'Title block templates…', 'table'), // js/titleblock.js
       cmd('sheets.delete', 'Delete sheet…', 'trash'),
       '-',
       cmd('sheets.prev', 'Previous sheet', 'chevron-left'),

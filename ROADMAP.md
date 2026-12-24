@@ -268,7 +268,10 @@ across sheets with CSV, tag format with area code and padding, reserved and neve
 numbering and by Renumber. Not yet: lifecycle status, formats for instrument tags, KKS presets, the format in AI-made
 drawings, renumbering across sheets. B4 with I2 done (23 Dec): discipline and own layers with show, lock, print and
 colour, Layers panel, Properties field, DXF layers. Not yet: layers in DEXPI files, different layer settings per sheet.
-Next: B2.
+B2 done
+(24 Dec): title block and border templates with a designer, logos, own fields, revision table layout, a library with
+import / export and a template for new projects. Not yet: the library in the project backup, different layouts per sheet
+size. Next: the rest of A3.
 
 **Suggested first five tasks (Phase 0, all independent):**
 1. Commit the e2e suite and add GitHub Actions CI (K4 + K5).
