@@ -63,8 +63,9 @@
   }
   /** Clean floor list (array of {name, elev}); falls back to the defaults. */
   function normFloors(list) {
-    if (!Array.isArray(list) || !list.length) return defaultFloors();
-    return list.filter(isObj).map((f, i) => ({ name: str(f.name).trim() || `Floor ${i}`, elev: num(f.elev, i * 5) }));
+    const ok = Array.isArray(list) ? list.filter(isObj) : [];
+    if (!ok.length) return defaultFloors();
+    return ok.map((f, i) => ({ name: str(f.name).trim() || `Floor ${i}`, elev: num(f.elev, i * 5) }));
   }
   /** Elevation as drawn on P&IDs: 'EL ±0.000' / 'EL +5.000' / 'EL -1.200'. */
   function fmtElev(m) {

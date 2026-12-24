@@ -29,6 +29,7 @@
   const DRAG_PX = 3;               // press -> drag threshold (screen px); touch uses DRAG_PX_TOUCH
   const DRAG_PX_TOUCH = 8;
   const HOLD_MS = 450;             // press and hold this long (nearly) still: switch to the Hand (pan) tool
+  const HOLD_TICK = 50;            // the hold is timed in steps of this length; a step counts once however late it comes
   const HOLD_SLOP = 8;             // a held mouse may wobble this far (screen px); touch uses HOLD_SLOP_TOUCH
   const HOLD_SLOP_TOUCH = 14;
   const MAGNET_PX = 8;             // port / free pipe end magnet radius (screen px)
@@ -1487,8 +1488,12 @@
     if (st.toolName !== 'select' || ev.button !== 0 || st.pointers.size !== 1) return;
     const thr = ev.pointerType === 'touch' ? HOLD_SLOP_TOUCH : HOLD_SLOP;
     const h = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, thr, type: ev.pointerType };
-    h.timer = setTimeout(() => {
+    // Timed in short steps: while the page is busy, moves wait in the queue, and one long timer could run before them
+    // and turn a normal drag into a pan.
+    let left = Math.ceil(HOLD_MS / HOLD_TICK);
+    const tick = () => {
       if (st.hold !== h || !st.pointers.has(h.id) || st.pinch) return;
+      if (--left > 0) { h.timer = setTimeout(tick, HOLD_TICK); return; }
       st.hold = null;
       const at = st.lastClient || { x: h.x, y: h.y };
       // Hand tool stays on after release; setTool cancels the pending press (a small wobble-drag is restored)
@@ -1499,7 +1504,8 @@
       if (st.svg) st.svg.classList.add('hand-pan');
       showHandBadge(at);
       if (h.type === 'touch' && navigator.vibrate) { try { navigator.vibrate(12); } catch (e) { /* ignore */ } }
-    }, HOLD_MS);
+    };
+    h.timer = setTimeout(tick, HOLD_TICK);
     st.hold = h;
   }
   const PALM_SVG = '<svg viewBox="0 0 24 24" width="30" height="30" fill="#fff" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +

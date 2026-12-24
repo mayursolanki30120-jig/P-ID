@@ -1101,12 +1101,16 @@
           if (l.length <= 1) return;
           l.splice(i, 1);
           // keep equipment on the same floor: re-index the floors above, clear the deleted one
-          for (const c of d.components()) {
-            const v = (c.props || {}).floor;
-            if (v === undefined || v === null || v === '') continue;
-            const k = +v;
-            if (k === i) d.update(c.id, { props: { floor: '' } });
-            else if (k > i) d.update(c.id, { props: { floor: String(k - 1) } });
+          const moved = c => { // new floor of a component, or null when it stays as it is
+            const v = c && c.type === 'component' ? (c.props || {}).floor : '';
+            if (v === undefined || v === null || v === '' || !(+v >= i)) return null;
+            return +v === i ? '' : String(+v - 1);
+          };
+          for (const c of d.components()) { const v = moved(c); if (v !== null) d.update(c.id, { props: { floor: v } }); }
+          // the floors belong to the project: the closed sheets follow (their items are in the list of sheets)
+          for (const e of (d.data.sheets && d.data.sheets.list) || []) {
+            if (!e || !Array.isArray(e.items)) continue;
+            e.items = e.items.map(c => { const v = moved(c); return v === null ? c : Object.assign({}, c, { props: Object.assign({}, c.props, { floor: v }) }); });
           }
           setFloors(l);
         }), { cls: 'danger', key: `floor.${i}.del` });
