@@ -100,6 +100,25 @@
       console.error(`[PID.Render] symbol "${item.symbol}" failed to render:`, e);
     }
     g.appendChild(sym);
+    // nozzle sizes (25NB …): upright whatever the rotation, beside the nozzle like on a P&ID sheet
+    if (item.nozzles && PID.Symbols.nozzleLabels) {
+      const NS = 7;   // world font size
+      const m = G.itemMatrix(item, def);
+      for (const lb of PID.Symbols.nozzleLabels(item, def)) {
+        const w = G.apply(m, lb.x, lb.y);
+        const dir = G.rotateDir(lb.dir, item);
+        let a;
+        if (dir === 'N') a = { x: w.x + 2 + NS * 0.8 + (lb.off || 0), y: w.y + (lb.off ? -2 : 1), rot: -90, anchor: 'start' };        // up beside the pipe
+        else if (dir === 'S') a = { x: w.x + 2 + NS * 0.8, y: w.y - 1, rot: -90, anchor: 'end' };     // down beside the pipe
+        else if (lb.below) a = { x: w.x, y: w.y + NS + 3, rot: 0, anchor: dir === 'W' ? 'end' : 'start' };
+        else if (dir === 'E') a = { x: w.x + 1, y: w.y - 2.5, rot: 0, anchor: 'start' };
+        else a = { x: w.x - 1, y: w.y - 2.5, rot: 0, anchor: 'end' };
+        const t = haloText({ class: 'nozzle-size', 'data-role': 'nozzle-size', x: f(a.x), y: f(a.y), 'font-size': NS, 'text-anchor': a.anchor,
+          transform: a.rot ? `rotate(${a.rot} ${f(a.x)} ${f(a.y)})` : null }, 2);
+        t.textContent = lb.text;
+        g.appendChild(t);
+      }
+    }
     const L = PID.Model.componentLabel(item, def);
     if (L) {
       const t = haloText({ class: 'label', 'data-role': 'label', x: L.x, 'font-size': L.size, 'text-anchor': L.anchor }, 2.5);

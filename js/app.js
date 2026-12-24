@@ -224,6 +224,7 @@
     ['Data exchange', 'Exchange', 'Preparing import and export…'],  // js/exchange*.js: DEXPI, DXF, glTF/OBJ, underlay, backup
     ['Version diff', 'Diff', 'Preparing version compare…'],  // js/diff.js: compare overlay, revision clouds
     ['3D walkthrough', 'Walk3D', 'Preparing the 3D walkthrough…'],  // js/walk3d.js: walk, measure, clash check, plot plan
+    ['3D tour', 'Tour3D', 'Preparing the 3D tour…'],  // js/tour3d.js: Tour tab (camera fly-through) + movie recording
     ['AI tools', 'AIPlus', 'Preparing templates, voice and image input…'],  // js/ai/templates|explain|vision|voice.js
   ];
 

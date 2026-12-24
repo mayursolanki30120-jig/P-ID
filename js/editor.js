@@ -885,8 +885,20 @@
    *            pipes whose both ends are connected to transformed components
    *  comps   — ids of transformed components (their other pipes follow via PID.Pipes.followComponents)
    *  affected — id -> geometry snapshot of everything that may change (for cancel / restore) */
+  /** items plus the valves, gauges … standing on the headers of the equipment among them (they stay with it). */
+  function withFittings(items, own) {
+    const HL = PID.HeaderLayout, have = new Set(items.map(i => i.id)), out = items.slice();
+    if (!HL) return out;
+    for (const it of items) if (it.type === 'component' && it.nozzles) for (const id of safe(() => HL.fittings(st.doc, it.id, own), [])) {
+      const f = !have.has(id) && st.doc.get(id);
+      if (f && !f.locked) { have.add(id); out.push(f); }
+    }
+    return out;
+  }
+
   function planTransform(items) {
     const d = st.doc;
+    items = withFittings(items);
     const ids = new Set(items.map(i => i.id));
     const comps = new Set(items.filter(i => i.type === 'component').map(i => i.id));
     const others = items.filter(i => i.type !== 'pipe');
@@ -1904,7 +1916,7 @@
   }
 
   /** Add the component of a placement (splitting the pipe for inline targets) with one commit, and select it. */
-  function commitPlacement(pl) {
+  function commitPlacement(pl, plain) {
     const d = st.doc;
     const src = pl.item;
     const it = d.add(PID.Model.component(src.symbol, src.x, src.y, { rot: src.rot, flipX: src.flipX, flipY: src.flipY }));
@@ -1916,12 +1928,15 @@
     }
     d.commit(inline ? `Insert ${pl.def.name} into line` : `Add ${pl.def.name}`);
     select([it.id]);
+    // the detailed reactor comes with its nozzle headers, as a second undo step: Ctrl+Z leaves the bare reactor
+    const dress = PID.Properties && PID.Properties.dressReactor;
+    if (dress && !plain) safe(() => dress(it.id));
     return it;
   }
 
   /* ---------------------------------------------- place tool ------------------------------------------------ */
 
-  const place = { symbol: null, def: null, rot: 0, flipX: false, flipY: false, tag: '', last: null };
+  const place = { plain: false, symbol: null, def: null, rot: 0, flipX: false, flipY: false, tag: '', last: null };
   const norm360 = a => ((Math.round(+a || 0) % 360) + 360) % 360;
   const isKey = (ev, letter) => (ev.key || '').toLowerCase() === letter || ev.code === 'Key' + letter.toUpperCase();
 
@@ -1943,6 +1958,7 @@
     },
     activate(opts) {
       place.symbol = opts.symbol;
+      place.plain = !!opts.plain;
       place.def = st.doc.symbolDef(opts.symbol);
       place.rot = norm360(opts.rot);
       place.flipX = !!opts.flipX;
@@ -1957,7 +1973,7 @@
     pointerDown(ev, ctx) {
       if (!place.symbol) return;
       const pl = placement(place.symbol, ctx.world, { rot: place.rot, flipX: place.flipX, flipY: place.flipY, alt: ctx.alt });
-      const it = commitPlacement(pl);
+      const it = commitPlacement(pl, place.plain);
       if (!it) return;
       if (ctx.shift) {
         place.tag = previewTag(place.def);
@@ -2520,7 +2536,7 @@
 
   /** Selected items plus pipes whose both ends are on selected items, in z-order. */
   function clipItems() {
-    const ids = new Set(st.selection.filter(id => st.doc.has(id)));
+    const ids = new Set(withFittings(selectedItems()).map(i => i.id));
     if (!ids.size) return [];
     const take = new Set(ids);
     for (const p of st.doc.pipes()) if (p.from && p.to && ids.has(p.from.item) && ids.has(p.to.item)) take.add(p.id);
@@ -2670,13 +2686,17 @@
     flushNudge();
     closeEditor(false);
     const label = opts.label || `Delete ${labelFor(del)}`;
-    const ids = del.map(i => i.id);
+    const all = withFittings(del, true), ids = all.map(i => i.id);
+    if (all.length > del.length) {       // the lines between the equipment and its header fittings go too
+      const gone = new Set(ids);
+      for (const p of st.doc.pipes()) if (!p.locked && !gone.has(p.id) && p.from && p.to && gone.has(p.from.item) && gone.has(p.to.item)) ids.push(p.id);
+    }
     const heal = pipesFn('beforeDelete');
     if (heal) safe(() => heal(ids.slice()));
     st.doc.remove(ids.filter(id => st.doc.has(id)));
     st.doc.commit(label);
     if (locked) toast(`${plural(locked, 'locked item')} kept.`, 'warn');
-    return ids.length;
+    return del.length;
   }
 
   const ARRANGE_LABEL = { front: 'Bring to front', back: 'Send to back', forward: 'Bring forward', backward: 'Send backward' };

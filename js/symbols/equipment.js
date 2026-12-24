@@ -798,6 +798,19 @@
         flame(40, 86, 13),
       ],
     },
+    {
+      id: 'heater.thermopack', name: 'Thermic Fluid Heater (Thermopack)', tagPrefix: 'H',
+      keywords: ['thermopack', 'thermic fluid', 'thermal oil', 'hot oil', 'heater', 'tfh', 'hot oil system', 'package'],
+      legend: 'Thermic fluid heater (thermopack)', w: 90, h: 110,
+      ports: [port('hosOut', 90, 22, 'E'), port('horIn', 90, 70, 'E'), port('fuel', 0, 96, 'W'), port('flue', 45, 0, 'N')],
+      shapes: [
+        line(45, 0, 45, 10), line(72, 22, 90, 22), line(72, 70, 90, 70), line(0, 96, 14, 96),
+        rect(10, 10, 70, 100, PAPER),
+        path('M72 22 H24 ' + [0, 1, 2, 3, 4].map(i => `A5 4 0 0 0 24 ${30 + i * 8} H66 A5 4 0 0 1 66 ${34 + i * 8} H24`).join(' ').replace(/ H24$/, '') + ' V70 H72', { sw: SEC }),
+        flame(45, 104, 12),
+        text(45, 18, 'TFH', 7, { bold: true }),
+      ],
+    },
   ]);
 
   PID.Symbols.register([...pumps, ...compressors, ...drivers, ...exchangers, ...heating]);

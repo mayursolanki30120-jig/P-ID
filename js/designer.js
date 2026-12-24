@@ -24,7 +24,7 @@
   const SNAP_PX = 7;          // feature-snap tolerance in screen px
   const IMG_WARN = 300 * 1024;
   const STD_KEYS = {
-    equipment: ['service', 'data', 'designPressure', 'designTemp', 'material', 'lining'],
+    equipment: ['service', 'data', 'designPressure', 'designTemp', 'material', 'lining', 'eqType'],
     instrument: ['fn', 'loop', 'loc'],
     inline: ['size'],
   };
@@ -263,6 +263,7 @@
       shapes: (Array.isArray(d.shapes) ? d.shapes : []).filter(s => s && s.t).map(s => PID.clone(s)),
     };
     if (d.author) w.author = d.author;
+    if (d.base) w.base = d.base;
     if (d.createdAt) w.createdAt = d.createdAt;
     ensureIds(w);
     return w;
@@ -317,6 +318,7 @@
     if (w.description && w.description.trim()) def.description = w.description.trim();
     if (w.defaults && Object.keys(w.defaults).length) def.defaults = PID.clone(w.defaults);
     if (w.author) def.author = w.author;
+    if (w.base) def.base = w.base;               // built-in symbol it was copied from (3D model)
     return def;
   }
 
@@ -417,6 +419,8 @@
   /** Begin editing from an existing symbol def in 'edit' or 'copy' mode. */
   function startFrom(src, mode) {
     const w = workingCopy(src);
+    const base = SY.baseOf(src);
+    if (base && base.id !== w.id) w.base = base.id;
     if (mode === 'edit') {
       S.origId = src.id;
       S.origDef = src;
