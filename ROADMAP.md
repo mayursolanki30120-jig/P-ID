@@ -274,7 +274,9 @@ import / export and a template for new projects. Not yet: the library in the pro
 size. A3 done for lines (24 Dec): operating, vacuum, test,
 insulation, tracing and PWHT fields, their checks, the line list and the assistant. Not yet: the same fields for equipment
 (design P and T are still text there), reading free `Data:` text, tracing drawn along the line, the fields in standard
-DEXPI attributes. Next: I1.
+DEXPI attributes. I1 done (24 Dec): edit table for lines, equipment, valves, instruments and
+other symbols on all sheets, with fill, copy and paste. Not yet: choosing and freezing columns, number series when filling
+down, find and replace. Next: G1.
 
 **Suggested first five tasks (Phase 0, all independent):**
 1. Commit the e2e suite and add GitHub Actions CI (K4 + K5).

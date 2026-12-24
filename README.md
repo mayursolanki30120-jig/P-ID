@@ -169,6 +169,22 @@ toolbar **Check** button (its badge shows the number of errors and warnings), **
 * The checker looks at the drawing, not at the process. For a review of the design itself (spare pumps, alarms, relief
   destinations, HAZOP-style what-ifs) press **Review** in the Check panel; see *Design review* in section 8.
 
+### Edit table
+
+**Edit ▸ Edit table…** shows every line, equipment item, valve, instrument and other symbol of all sheets as a table, and
+works like a spreadsheet:
+
+* Click a cell and type. *Enter* goes down, *Tab* goes right, *Esc* leaves the cell as it was.
+* Select several cells (drag, or Shift with the arrow keys; click a heading for the whole column), type, and press
+  **Ctrl+Enter** to put the text in all of them. **Ctrl+D** copies the first selected row down, *Delete* clears.
+* **Ctrl+C** and **Ctrl+V** work with Excel. One copied value fills the whole selection.
+* Every action is one undo step (Ctrl+Z in the table). A value that cannot be used is marked red and changes nothing; the
+  other cells still change. Numbers can have a unit: *150 psig*, *80 °C*.
+* *Lines* has one row for each line number: a change goes to all pieces of the line, on every sheet. *50 | 80* means that the
+  pieces differ. *Line pieces* lists them one by one.
+* Tags that are used twice are red. Hatched cells do not exist for that item; locked items cannot be changed.
+* **Show on drawing** closes the table and selects the items.
+
 ### Line data
 
 Select a line; **Line data** in Properties holds its operating pressure and temperature, lowest design pressure (**Full
