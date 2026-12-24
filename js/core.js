@@ -11,7 +11,7 @@ window.PID = window.PID || {};
    * 2.1 Basics
    * ============================================================================================================== */
 
-  PID.version = '1.0.0';
+  PID.version = '1.1.0-test.1';
   PID.MM = 3.7795275591; // world units per mm
   PID.svgNS = 'http://www.w3.org/2000/svg';
   PID.xlinkNS = 'http://www.w3.org/1999/xlink';
