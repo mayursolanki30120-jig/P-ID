@@ -648,3 +648,23 @@ th.sorted .rpt-arrow { opacity: 1; }
 .health-table th { text-align: left; font-weight: 600; color: var(--text-dim); padding: 6px 12px 6px 0; vertical-align: top; white-space: nowrap; width: 1%; }
 .health-table td { padding: 6px 0; }
 .health-table tr + tr th, .health-table tr + tr td { border-top: 1px solid var(--border); }
+
+/* ---------- Piping classes (js/specs.js) ---------- */
+.spec-status { display: grid; gap: 4px; font-size: 12px; padding: 4px 0 2px; line-height: 1.4; }
+.spec-status .btn { justify-self: start; }
+.spec-ok { color: var(--success, #1a7f37); }
+.spec-warn { color: var(--warning, #9a6700); }
+.spec-err { color: var(--danger, #cf222e); }
+.spec-list { display: grid; gap: 6px; margin-bottom: 14px; max-height: 46vh; overflow: auto; }
+.spec-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.spec-row-main { flex: 1; min-width: 0; }
+.spec-row-main .dim { font-size: 12px; color: var(--text-dim); }
+.spec-badge { margin-left: 6px; font-size: 11px; padding: 1px 6px; border-radius: 9px; border: 1px solid var(--border); color: var(--text-dim); }
+.spec-sub { font-weight: 600; font-size: 12px; margin: 4px 0 6px; }
+.spec-starters { display: flex; flex-wrap: wrap; gap: 6px; }
+.spec-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.spec-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.spec-field { display: grid; gap: 3px; font-size: 12px; color: var(--text-dim); }
+.spec-field textarea { resize: vertical; }
+.spec-edit-modal .spec-err { min-height: 1em; margin-top: 8px; }
+.spec-stress { margin-top: 12px; }

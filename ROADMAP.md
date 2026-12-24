@@ -253,6 +253,18 @@ status, full-storage warning, backup reminder), K9 (Content-Security-Policy, hos
 (installable app, offline), H8 (one model list, Claude Fable 5.2 added). Still open from Phase 0: K8's *recovery from the
 last good version* and a corruption test; a Firefox/Safari run of the browser tests.
 
+**Phase 1 status (21 Dec 2026), first slice — piping classes:** A1 partly done: project classes in
+`doc.settings.specs`, six starter classes (CS 150#/300#, SS316 150#/300#, PVC-U, hygienic; no lined-steel class yet),
+P–T limits, valve codes per type, class manager with JSON import/export. Not yet: Excel import, fittings and branch
+tables, writing valve codes onto the valves. A2 partly done: Check flags missing spec breaks at valves, fittings and
+branches; placing the break symbol automatically is still open. A3 partly done: design P, design T and minimum design T
+on lines, checked against the class and used by the line list; operating/test/vacuum/insulation/tracing/PWHT fields and
+migration of free `Data:` text are still open. D1 done (22 Dec): B31.3 eq. 3a wall check with corrosion allowance and mill
+tolerance, per-class allowable stresses (typical, unverified values on the steel starters), panel line and `spec.wall`
+rule; thick-wall (t ≥ D/6) is flagged but not calculated, and above 482 °C is not checked. D2 done (22 Dec) for B16.5 classes 150/300/600 in
+groups 1.1, 2.2 and 2.3: class limits (`spec.flange`) and line design conditions against the flange rating. Not yet: other
+groups and classes, EN 1092-1, ratings per nozzle. Next: A4, then B2/B4.
+
 **Suggested first five tasks (Phase 0, all independent):**
 1. Commit the e2e suite and add GitHub Actions CI (K4 + K5).
 2. Golden-value unit tests for `procdata-lib.js` (K3).
