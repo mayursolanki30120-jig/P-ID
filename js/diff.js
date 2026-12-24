@@ -189,6 +189,10 @@
     const out = [];
     if (!a || !b) return out;
     if (a.size !== b.size || a.orientation !== b.orientation) out.push({ label: 'Sheet size', before: `${a.size} ${a.orientation}`, after: `${b.size} ${b.orientation}` });
+    if (JSON.stringify(a.tbTemplate || null) !== JSON.stringify(b.tbTemplate || null)) {
+      const name = s => (s.tbTemplate ? s.tbTemplate.name : 'Standard');
+      out.push({ label: 'Title block template', before: name(a), after: name(b) + (name(a) === name(b) ? ' (edited)' : '') });
+    }
     const ta = a.titleBlock || {}, tb = b.titleBlock || {};
     const names = { company: 'Company', project: 'Project', title: 'Title', subtitle: 'Subtitle', drawingNo: 'Drawing no.', rev: 'Revision', scale: 'Scale', date: 'Date', sheetNo: 'Sheet no.', drawnBy: 'Drawn by', checkedBy: 'Checked by', approvedBy: 'Approved by', client: 'Client' };
     for (const k of new Set(Object.keys(ta).concat(Object.keys(tb)))) {

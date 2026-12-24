@@ -2793,9 +2793,12 @@
     if (!col.length) return [boxOf(x0, y0, right - x0, bottom - y0)];
     const colX = Math.min(...col.map(b => b.x)) - m;
     const out = [boxOf(x0, y0, colX - x0, bottom - y0)];
+    const low = [L.titleBlock, L.revisions].filter(Boolean);
     if (!L.legend) {
       const top = Math.min(...col.map(b => b.y)) - m;
       out.unshift(boxOf(x0, y0, right - x0, top - y0));
+    } else if (low.length && Math.min(...low.map(b => b.x)) < L.legend.x - 1) { // a wide title block: the room above it, beside the legend
+      out.unshift(boxOf(x0, y0, L.legend.x - m - x0, Math.min(...low.map(b => b.y)) - m - y0));
     }
     return out.filter(r => r.w > 50 && r.h > 50);
   }

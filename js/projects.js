@@ -208,7 +208,11 @@
       if (b) { json = b.doc; templateName = b.sample.name || opts.template; }
     }
     const fromImport = !!opts.doc;
-    if (!json) json = PID.Model.defaultDoc();
+    if (!json) {
+      json = PID.Model.defaultDoc();
+      const t = PID.TitleBlocks && (await PID.TitleBlocks.defaultTemplate()); // the company's title block, when one is chosen
+      if (t) json.sheet.tbTemplate = t;
+    }
     const name = String(opts.name || '').trim() || await uniqueName(templateName || 'Untitled project');
     const d = new PID.Doc(json, { silent: true });
     const patch = {};

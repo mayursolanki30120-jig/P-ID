@@ -251,6 +251,10 @@
 
     const sh = out.sheet;
     sh.titleBlock = Object.assign(defaultSheet().titleBlock, isObj(src.sheet && src.sheet.titleBlock) ? src.sheet.titleBlock : {});
+    if (sh.tbTemplate !== undefined) { // js/titleblock-lib.js
+      const t = PID.TitleBlockLib ? PID.TitleBlockLib.normalize(sh.tbTemplate) : sh.tbTemplate;
+      if (t) sh.tbTemplate = t; else delete sh.tbTemplate;
+    }
     if (!Array.isArray(sh.revisions)) sh.revisions = [];
     if (!Array.isArray(sh.abbreviations)) sh.abbreviations = defaultSheet().abbreviations;
     if (!Array.isArray(sh.notes)) sh.notes = typeof sh.notes === 'string' ? sh.notes.split('\n').filter(Boolean) : [];

@@ -863,7 +863,7 @@
 
   function onDocChange(e) {
     if (!e || !S.root) return;
-    if (e.kind === 'reset' || (e.kind === 'settings' && e.keys && e.keys.indexOf('layers') >= 0)) { rebuild(); return; }
+    if (e.kind === 'reset' || (e.kind === 'settings' && e.keys && e.keys.indexOf('layers') >= 0) || (e.kind === 'sheet' && e.keys && e.keys.indexOf('tbTemplate') >= 0)) { rebuild(); return; }
     const shown = S.target ? S.target.ids : [];
     const ids = e.ids || [];
     if (e.kind === 'remove' && ids.some(id => shown.indexOf(id) >= 0)) { rebuild(); return; }
@@ -993,6 +993,7 @@
       }
       return row(label, input);
     });
+    if (PID.TitleBlocks) tbRows.unshift(...PID.TitleBlocks.propsRows({ d, row, textInput, setSheet, smallBtn }));
     parts.push(section('titleBlock', 'Title block', tbRows));
 
     /* revisions, abbreviations, notes */

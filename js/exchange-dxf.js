@@ -394,7 +394,7 @@
       return;
     }
     if (cs.visibility === 'hidden' || +cs.opacity === 0) return;
-    if (tag === 'image') { env.images++; return; }
+    if (tag === 'image') { env.left.images++; return; }
     let sm;
     try { sm = node.getScreenCTM(); } catch (e) { sm = null; }
     if (!sm) return;
@@ -584,7 +584,7 @@
     const blocks = new Map();   // name -> {entities, attrs}
     const blockByKey = new Map();
     const inserts = [];
-    const env0 = { unit: MM, widths: !!opts.widths, images: 0 };
+    const env0 = { unit: MM, widths: !!opts.widths, left: { images: 0 } }; // `left` is shared by the copies of env0
     env0.ltype = pattern => {
       const p = pattern.map(v => Math.max(0, Math.round(v * 100) / 100));
       const name = 'PID_' + p.map(v => String(Math.round(v * 100))).join('_');
@@ -700,7 +700,7 @@
     } finally {
       svg.remove();
     }
-    if (env0.images) warnings.push(`${env0.images} embedded image(s) in custom symbols were left out (DXF R12 cannot hold images).`);
+    if (env0.left.images) warnings.push(`${env0.left.images} embedded image(s) in the title block or custom symbols were left out (DXF R12 cannot hold images).`);
 
     // ---- write
     const o = new Out();

@@ -946,6 +946,7 @@
     }
     const tbA = a.titleBlock || {}, tbB = b.titleBlock || {};
     const tb = Object.keys(Object.assign({}, tbA, tbB)).filter(k => String(tbA[k] || '') !== String(tbB[k] || ''));
+    if (JSON.stringify(a.tbTemplate || null) !== JSON.stringify(b.tbTemplate || null)) out.push(`Title block template: ${b.tbTemplate ? b.tbTemplate.name : 'Standard'}`);
     if (tb.length) out.push(`Title block: ${tb.map(k => TB_NAMES[k] || k).join(', ')}`);
     const ra = a.revisions || [], rb = b.revisions || [];
     if (JSON.stringify(ra) !== JSON.stringify(rb)) {
