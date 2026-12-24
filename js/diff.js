@@ -82,7 +82,7 @@
     showLabel: 'Label shown', color: 'Colour', width: 'Line width', arrow: 'Flow arrow', box: 'Box', bold: 'Bold', italic: 'Italic',
     size: 'Size', w: 'Size', h: 'Size', shape: 'Shape', dash: 'Dash', sw: 'Stroke', fill: 'Fill', anchor: 'Alignment',
   };
-  const PIPE_PROPS = { size: 'Size', spec: 'Pipe spec', fluid: 'Fluid', insulation: 'Insulation', proc: 'Process data', service: 'Service' };
+  const PIPE_PROPS = { size: 'Size', spec: 'Pipe spec', fluid: 'Fluid', insulation: 'Insulation', proc: 'Process data', service: 'Service', ...(PID.LineDataLib && PID.LineDataLib.LABELS) };
 
   function trunc(s, n) { s = String(s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
   function fmt(v) {

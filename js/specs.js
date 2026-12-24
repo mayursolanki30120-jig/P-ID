@@ -500,6 +500,6 @@
 
   PID.Specs = {
     init, settings, classes, get, resolve, adopt, saveClasses, setLineSpec, designOf, propsSection, openManager, datalistId,
-    wallFor, RULES, DESIGN_KEYS, _textToPt: textToPt,
+    wallFor, isProcPipe, RULES, DESIGN_KEYS, _textToPt: textToPt,
   };
 })(window.PID);

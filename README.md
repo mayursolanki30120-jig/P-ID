@@ -169,6 +169,22 @@ toolbar **Check** button (its badge shows the number of errors and warnings), **
 * The checker looks at the drawing, not at the process. For a review of the design itself (spare pumps, alarms, relief
   destinations, HAZOP-style what-ifs) press **Review** in the Check panel; see *Design review* in section 8.
 
+### Line data
+
+Select a line; **Line data** in Properties holds its operating pressure and temperature, lowest design pressure (**Full
+vacuum** sets -1.013 barg), test pressure and medium, insulation thickness, heat tracing and heat treatment after welding
+(PWHT). Design pressure and temperature are under *Piping class*.
+
+* A line drawn in several pieces needs each value only once: the other pieces show it in grey and use it. Pieces belong
+  together when they have the same line number.
+* Without a test pressure, the field and the line list show the least one after ASME B31.3 §345 (*min. 15*): 1.5 × design
+  for water, corrected for the design temperature when the piping class has allowable stresses, and 1.1 × for air.
+* **Check** reports operating conditions outside design, vacuum without a design value, a test that is too low or too high
+  (also for class 150 / 300 / 600 flanges), and tracing without insulation or hotter than the design temperature.
+* The line list in **Documents** has columns for all of it. The assistant understands *set the design pressure of line
+  25-GL-101-S1 to 150 psig*.
+* The app does not decide whether a line needs PWHT, and it does not lower the test pressure when the pipe would yield.
+
 ### Title block and border templates
 
 **Sheets ▸ Title block templates…**, or *Template* under *Title block* in Properties:

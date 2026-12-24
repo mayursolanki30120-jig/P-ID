@@ -919,7 +919,7 @@
         const pa = a.props || {}, pb = b.props || {};
         const def = b.type === 'component' ? doc.symbolDef(b) : null;
         const fieldLabel = key => {
-          if (b.type === 'pipe') return PIPE_PROP_NAMES[key] || key;
+          if (b.type === 'pipe') return PIPE_PROP_NAMES[key] || (PID.LineDataLib && PID.LineDataLib.LABELS[key] || key).replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase());
           const f = def && def.fields ? def.fields.find(x => x.key === key) : null;
           return f && f.label ? String(f.label).toLowerCase() : key;
         };

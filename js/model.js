@@ -195,6 +195,7 @@
         it.labelPos = it.labelPos === null || it.labelPos === undefined || it.labelPos === '' ? null : PID.clamp(num(it.labelPos, 0.5), 0, 1);
         it.width = it.width === null || it.width === undefined || it.width === '' || !(+it.width > 0) ? null : +it.width;
         it.props = Object.assign({ size: '', spec: '', fluid: '', insulation: '' }, isObj(it.props) ? it.props : {});
+        if (PID.LineDataLib) PID.LineDataLib.normalize(it.props); // '10 barg' -> 10
         break;
       }
       case 'text':
