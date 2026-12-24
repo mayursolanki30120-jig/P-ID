@@ -8,8 +8,9 @@
  *     ("Later" snoozes the reminder for 3 days). A backup made with File ▸ Export ▸ Backup (bus 'backup:done')
  *     resets the clock.
  * Command 'help.storage' (Help ▸ Storage and backup status…) shows where the data is, how much is used and when the
- * last backup was made. Meta keys in PID.Store: 'health.lastBackup', 'health.firstSeen', 'health.snoozeUntil'.
- * Public API: PID.Health = { init, status(), check(opts), BACKUP_DAYS, SNOOZE_DAYS, FULL_RATIO }.
+ * last backup was made, and can look for damage in every stored drawing and version. A damaged drawing is recovered when
+ * its project is opened (js/projects.js). Meta keys in PID.Store: 'health.lastBackup', 'health.firstSeen', 'health.snoozeUntil'.
+ * Public API: PID.Health = { init, status(), check(opts), checkAll(), BACKUP_DAYS, SNOOZE_DAYS, FULL_RATIO }.
  */
 (function (PID) {
   'use strict';
@@ -95,6 +96,45 @@
     return st;
   }
 
+  /** Look for damage in every stored drawing and version: {projects, versions, damaged: [{id, name, version, problems}]}.
+   *  onStep(name) is called before each project. */
+  async function checkAll(onStep) {
+    const s = S(), out = { projects: 0, versions: 0, damaged: [] };
+    const look = (rec, p, version) => {
+      const r = rec ? PID.Model.inspect(rec.doc, rec.stats && rec.stats.items) : { ok: false, problems: ['it cannot be read'] };
+      if (!r.ok) out.damaged.push({ id: p.id, name: p.name, version, problems: r.problems });
+    };
+    for (const p of await s.listProjects()) {
+      if (onStep) onStep(p.name);
+      out.projects++;
+      // one after the other: all of them at once could need more memory than the browser has
+      /* eslint-disable no-await-in-loop */
+      look(await s.getProject(p.id), p, '');
+      for (const v of await s.listVersions(p.id)) {
+        out.versions++;
+        if (!v.damaged) look(await s.getVersion(v.id), p, v.name); // kept on purpose when a drawing was recovered
+      }
+      /* eslint-enable no-await-in-loop */
+    }
+    return out;
+  }
+
+  /** The "Stored drawings" row: a button that looks for damage and then says what it found. */
+  function checkRow() {
+    const el = UI.el, box = el('span', { class: 'health-check', 'aria-live': 'polite' });
+    const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+    const run = async () => {
+      box.textContent = 'checking…';
+      const r = await checkAll(name => { box.textContent = `checking ${name}…`; }), all = `${count(r.projects, 'project')} and ${count(r.versions, 'version')}`;
+      if (!r.damaged.length) { box.textContent = `${all} checked: no damage`; return; }
+      box.textContent = '';
+      box.append(`${all} checked, ${r.damaged.length} damaged:`, el('ul', null, ...r.damaged.map(d => el('li', null, `${d.name}${d.version ? `, version "${d.version}"` : ''}: ${d.problems.join('; ')}`))),
+        r.damaged.some(d => !d.version) ? 'A damaged project is recovered when you open it.' : '');
+    };
+    box.append(el('button', { type: 'button', class: 'btn btn-sm', onClick: run }, 'Look for damage'));
+    return box;
+  }
+
   function fileRow() {
     const f = PID.FileLink && PID.FileLink.status();
     if (!f || !f.fileName) return f && !f.supported ? 'not available in this browser (use Chrome or Edge)' : 'no — File ▸ Save to file… keeps a .pid.json up to date';
@@ -111,6 +151,7 @@
       ['Space used', st.usage === null ? 'not reported by this browser' : `${fmtBytes(st.usage)}${st.quota ? ` of ${fmtBytes(st.quota)} (${pct(st.ratio)})` : ''}`],
       ['Protected from clean-up', st.persisted === null ? 'unknown' : st.persisted ? 'yes — the browser keeps this data when space runs low' : 'no — the browser may remove it when space runs low'],
       ['Projects', String(st.projects)],
+      ['Stored drawings', checkRow()],
       ['Saved to file', fileRow()],
       ['Last backup', st.lastBackup ? `${fmtDate(st.lastBackup)} (${daysAgo(st.lastBackup)} days ago)` : 'never'],
       ['Changed since backup', `${st.changedSinceBackup} project${st.changedSinceBackup === 1 ? '' : 's'}`],
@@ -132,5 +173,5 @@
     PID.bus.on('app:ready', () => setTimeout(async () => { await persist(); check(); }, 3000));
   }
 
-  PID.Health = { init, status, check, persist, showStatus, BACKUP_DAYS, SNOOZE_DAYS, FULL_RATIO, KEYS: K };
+  PID.Health = { init, status, check, checkAll, persist, showStatus, BACKUP_DAYS, SNOOZE_DAYS, FULL_RATIO, KEYS: K };
 })(window.PID);

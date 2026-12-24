@@ -115,28 +115,83 @@
     document.title = p ? `${p.name} — P&ID Designer` : 'P&ID Designer';
   }
 
-  /** Open a project by id. opts: {baseLabel, log=true, quiet, force}. Resolves PID.app.project or null. */
+  const DAMAGED = 'Damaged drawing, as found';
+
+  /** The stored drawing of a project is damaged (found = Model.inspect). What was found is kept as a version. The project
+   *  then gets its last version without damage or, when only single items cannot be read, the drawing without those.
+   *  -> {rec, text} | null: nothing to open, and what is stored stays as it is. */
+  async function rescue(id, rec, found) {
+    const what = found.problems.join('; '), S = PID.Store;
+    let good = null;
+    if (found.broken || found.lost > found.items) {
+      for (const v of await S.listVersions(id)) {
+        // eslint-disable-next-line no-await-in-loop
+        const full = v.damaged ? null : await S.getVersion(v.id);
+        if (full && PID.Model.inspect(full.doc, v.stats && v.stats.items).ok) { good = full; break; }
+      }
+    }
+    const tb = good && good.doc.sheet.titleBlock, name = (rec && rec.name) || (tb && tb.project) || 'Recovered project';
+    const failed = why => {
+      toast(`"${name}" cannot be opened: ${what}. ${why}`, 'error', { timeout: 0, action: rec && rec.doc ? { label: 'Save as file', onClick: () => exportProject(id) } : undefined });
+      return null;
+    };
+    if (!good && !found.items) return failed('It has no saved version without damage either. What is stored was not changed.');
+    if (rec && rec.doc) {
+      const kept = await S.putVersion({ projectId: id, name: DAMAGED, note: `Found on ${PID.fmtDate(now())}: ${what}.`, damaged: true, createdAt: now(), doc: rec.doc });
+      if (!kept) return failed('There is no room to keep what was found, so nothing was changed. Delete old projects or versions, then open it again.');
+    }
+    const next = Object.assign({ name, description: '', createdAt: good ? good.createdAt : now(), thumb: '' }, rec, { id, updatedAt: now(), doc: good ? good.doc : PID.Model.migrate(rec.doc) });
+    if (good) next.thumb = good.thumb || '';
+    if (!(await S.replaceProject(next))) return null;
+    const kept = rec && rec.doc ? ` What was found is kept as the version "${DAMAGED}".` : '';
+    const text = good ? `The drawing of "${name}" was damaged: ${what}. Its last version without damage is open instead: "${good.name}" of ${PID.fmtDate(good.createdAt)}.${kept}`
+      : found.broken ? `The drawing of "${name}" was damaged: ${what}. It has no saved version without damage, so what can be read is open.${kept}`
+      : `${plural(found.lost, 'item')} of "${name}" could not be read and ${found.lost === 1 ? 'was' : 'were'} left out.${kept}`;
+    logActivity(id, 'restore', good ? `Recovered from version "${good.name}" (${what})` : `Opened without what cannot be read (${what})`);
+    return { rec: next, text };
+  }
+
+  /** Open a project by id. opts: {baseLabel, log=true, quiet, force}. Resolves PID.app.project or null (the project that
+   *  was open stays open then). */
   async function open(id, opts = {}) {
     if (!id) return null;
     while (state.opening) { try { await state.opening; } catch (e) { /* ignore */ } }
     const run = (async () => {
       const cur = current();
       if (cur && cur.id === id && !opts.force) return cur;
-      const rec = await PID.Store.getProject(id);
-      if (!rec) { if (!opts.quiet) toast('That project could not be found. It may have been deleted in another tab.', 'error'); return null; }
+      let rec = await PID.Store.getProject(id), rescued = null;
+      for (let i = 0; !rec && i < 3; i++) { // it is damaged only if it still cannot be read after a while
+        /* eslint-disable no-await-in-loop */
+        if ((await PID.Store.projectState(id)) === 'missing') { if (!opts.quiet) toast('That project could not be found. It may have been deleted in another tab.', 'error'); return null; }
+        await new Promise(r => setTimeout(r, 500));
+        rec = await PID.Store.getProject(id);
+        /* eslint-enable no-await-in-loop */
+      }
+      const items = (rec && rec.stats && rec.stats.items) || 0;
+      if (rec && !rec.doc && !items) rec.doc = PID.Model.defaultDoc(); // made without a drawing
+      const found = rec ? PID.Model.inspect(rec.doc, items) : { ok: false, broken: true, items: 0, lost: 0, problems: ['this browser cannot read it any more'] };
+      if (!found.ok) {
+        rescued = await rescue(id, rec, found);
+        if (!rescued) return null;
+        rec = rescued.rec;
+      }
       if (H() && H().flush) await H().flush();          // save the project we are leaving
-      if (H() && H().setBaseLabel) H().setBaseLabel(opts.baseLabel || 'Opened project');
+      if (H() && H().setBaseLabel) H().setBaseLabel(rescued ? 'Recovered drawing' : opts.baseLabel || 'Opened project');
       setCurrent(rec);
       try {
-        PID.app.doc.load(rec.doc || PID.Model.defaultDoc(), 'open');
-      } catch (e) {
+        PID.app.doc.load(rec.doc, 'open');
+      } catch (e) { // the drawing before it is still there: back to its project, or it would be saved into this one
         console.error('[PID.Projects] could not load project document:', e);
-        toast('The drawing of this project could not be loaded completely.', 'error');
+        setCurrent(cur);
+        if (H() && H().setBaseLabel) H().setBaseLabel(null);
+        toast(`"${rec.name}" could not be opened. Nothing was changed.`, 'error', { timeout: 0 });
+        return null;
       }
       setTabProject(rec.id);
       PID.Store.setMeta('lastProjectId', rec.id);
       if (opts.log !== false) logActivity(rec.id, 'open', 'Opened project');
       PID.bus.emit('project:opened', current());
+      if (rescued) toast(rescued.text, 'warn', { timeout: 0, action: { label: 'Versions', onClick: () => PID.bus.emit('panel:show', 'versions') } });
       return current();
     })();
     state.opening = run;
@@ -320,14 +375,12 @@
       }
     } catch (e) { /* ignore */ }
     const candidates = [hashId, getTabProject(), await PID.Store.getMeta('lastProjectId')].filter(Boolean);
-    for (const id of candidates) {
+    const tried = new Set();
+    for (const id of candidates.concat((await PID.Store.listProjects()).map(p => p.id))) {
+      if (tried.has(id)) continue;
+      tried.add(id);
       const p = await open(id, { quiet: true, force: true });
       if (p) return p;
-    }
-    const all = await PID.Store.listProjects();
-    for (const p of all) {
-      const r = await open(p.id, { quiet: true, force: true });
-      if (r) return r;
     }
     const sample = samples().find(s => s.id === 'bioreactor');
     const rec = sample
@@ -468,7 +521,7 @@
     const card = p => {
       const isCur = !!(current() && current().id === p.id);
       const st = p.stats || {};
-      const act = (iconName, label, fn, cls) => el('button', {
+      const act = (iconName, label, fn, cls) => p.unreadable && iconName !== 'trash' ? null : el('button', {
         type: 'button', class: ['icon-btn', 'sm', cls || ''], 'aria-label': label, 'data-tip': label, 'data-tip-pos': 'top', html: UI.icon(iconName, 15),
         onClick: e => { e.stopPropagation(); fn(); },
       });
@@ -487,9 +540,10 @@
       el('div', { class: 'pm-thumb', title: 'Double-click to open' }, thumbEl(p.thumb, p.name), isCur ? el('span', { class: 'pm-open-flag' }, 'Open') : null),
       el('div', { class: 'pm-card-body' },
         el('div', { class: 'pm-name', title: p.name }, p.name),
-        el('div', { class: 'pm-desc', title: p.description || '' }, p.description || el('span', { class: 'faint' }, 'No description')),
-        el('div', { class: 'pm-meta' }, el('span', { html: UI.icon('clock', 12) }), 'Updated ', relTime(p.updatedAt)),
-        el('div', { class: 'pm-meta faint' }, `Created ${PID.fmtDay(p.createdAt)} · ${plural(st.components || 0, 'component')}`)),
+        p.unreadable ? el('div', { class: 'pm-desc' }, 'It is damaged. Open it to get its last saved version back.') : [
+          el('div', { class: 'pm-desc', title: p.description || '' }, p.description || el('span', { class: 'faint' }, 'No description')),
+          el('div', { class: 'pm-meta' }, el('span', { html: UI.icon('clock', 12) }), 'Updated ', relTime(p.updatedAt)),
+          el('div', { class: 'pm-meta faint' }, `Created ${PID.fmtDay(p.createdAt)} · ${plural(st.components || 0, 'component')}`)]),
       el('div', { class: 'pm-card-foot' },
         el('button', { type: 'button', class: ['btn', 'btn-sm', isCur ? '' : 'btn-primary'], onClick: e => { e.stopPropagation(); openFromManager(p.id); } }, isCur ? 'Continue' : 'Open'),
         el('span', { class: 'spacer' }),

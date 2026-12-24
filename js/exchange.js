@@ -687,12 +687,12 @@
     if (PID.History && typeof PID.History.flush === 'function') { try { await PID.History.flush(); } catch (e) { /* ignore */ } }
     const list = (await S.listProjects()) || [];
     const ids = Array.isArray(opts.ids) ? new Set(opts.ids) : null;
-    const projects = [];
+    const projects = [], missing = [];
     for (const p of list) {
       if (ids && !ids.has(p.id)) continue;
       // eslint-disable-next-line no-await-in-loop
       const rec = await S.getProject(p.id);
-      if (!rec || !rec.doc) continue;
+      if (!rec || !rec.doc) { missing.push(p.name); continue; }
       const entry = {
         format: 'pid-designer-project', version: (PID.Export && PID.Export.FORMAT_VERSION) || 1, app: PID.version || '1.0.0',
         exportedAt: new Date().toISOString(),
@@ -720,7 +720,7 @@
     }
     let library = [];
     if (opts.library !== false && typeof S.listLibrary === 'function') library = ((await S.listLibrary()) || []).map(r => (r && r.def && r.def.id ? r.def : r)).filter(d => d && d.id);
-    return { projects, library };
+    return { projects, library, missing };
   }
 
   async function buildBackup(opts = {}) {
@@ -755,11 +755,12 @@
         '                      Each one can also be opened alone with File > Import > Project file.',
         `library/components.json  ${data.library.length} custom component(s) (Tools > Import component library).`,
         'Restore everything with File > Import > Restore backup (.zip).',
+        ...(data.missing.length ? ['', `NOT in this backup, because they could not be read: ${data.missing.join(', ')}.`] : []),
         '',
       ].join('\r\n'),
     });
     const blob = await Zip.create(files, { compress: opts.compress !== false });
-    return { blob, manifest, files: files.length };
+    return { blob, manifest, files: files.length, missing: data.missing };
   }
 
   async function backupDialog() {
@@ -793,6 +794,7 @@
                 UI.download(name, r.blob, 'application/zip');
                 PID.bus.emit('backup:done', { file: name, projects: r.manifest.projects.length, size: r.blob.size });
                 toast(`Backup ready: ${plural(r.manifest.projects.length, 'project')} · ${fmtBytes(r.blob.size)}`, 'success', { timeout: 4500 });
+                if (r.missing.length) toast(`${plural(r.missing.length, 'project')} could not be read and ${r.missing.length === 1 ? 'is' : 'are'} not in the backup: ${r.missing.join(', ')}.`, 'warn', { timeout: 0 });
                 resolve(true);
               } catch (e) {
                 console.error('[PID.Exchange] backup failed:', e);

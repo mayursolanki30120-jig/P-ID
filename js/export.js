@@ -588,7 +588,7 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
     let rec = null;
     if (pid && storeOk) { try { rec = await S.getProject(pid); } catch (e) { rec = null; } }
     const d = doc();
-    const docJSON = isCur || !rec ? (d ? d.toJSON() : null) : rec.doc;
+    const docJSON = isCur || !pid ? (d ? d.toJSON() : null) : rec && rec.doc; // never the open drawing under another project's name
     if (!docJSON) { toast('There is no drawing to export.', 'error'); return false; }
     const meta = Object.assign({ name: 'Untitled project', description: '' }, rec || cur || {});
 
@@ -650,28 +650,29 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
     }
     if (!isObj(docJSON) || !Array.isArray(docJSON.items)) return { error: 'This file does not contain a P&ID drawing.' };
     if (!warning && PID.Model.schemaOf(docJSON) > PID.Model.SCHEMA) warning = 'This drawing was made with a newer version of P&ID Designer; some details may be lost.';
-    const norm = d => { const x = new PID.Doc(d, { silent: true }); return { json: x.toJSON(), count: x.items.length }; };
+    const norm = d => new PID.Doc(d, { silent: true }).toJSON();
+    const total = d => { const r = PID.Model.inspect(d); return r.items + r.lost; }; // on all sheets
     let main;
     try { main = norm(docJSON); } catch (e) { return { error: 'The drawing in this file is damaged and cannot be opened.' }; }
     const stem = String(fileName || '').replace(/\.pid\.json$/i, '').replace(/\.json$/i, '').trim();
     const cleanVersions = [];
     for (const v of versions) {
-      if (!isObj(v) || !isObj(v.doc)) continue;
+      if (!isObj(v) || !isObj(v.doc) || !Array.isArray(v.doc.items)) continue; // it would come in as an empty drawing
       try {
         cleanVersions.push({
           name: String(v.name || 'Version'), note: String(v.note || ''), createdAt: +v.createdAt || Date.now(), auto: !!v.auto,
-          revision: isObj(v.revision) ? v.revision : null, doc: norm(v.doc).json, thumb: typeof v.thumb === 'string' ? v.thumb : '',
+          revision: isObj(v.revision) ? v.revision : null, doc: norm(v.doc), thumb: typeof v.thumb === 'string' ? v.thumb : '',
         });
       } catch (e) { /* skip a damaged version */ }
     }
     return {
-      doc: main.json,
-      name: String(meta.name || stem || tbName(main.json) || 'Imported project').trim().slice(0, 160) || 'Imported project',
+      doc: main,
+      name: String(meta.name || stem || tbName(main) || 'Imported project').trim().slice(0, 160) || 'Imported project',
       description: String(meta.description || ''),
       createdAt: +meta.createdAt || null,
       versions: cleanVersions,
       activity: activity.filter(r => isObj(r) && r.kind),
-      dropped: Math.max(0, docJSON.items.length - main.count),
+      dropped: Math.max(0, total(docJSON) - total(main)),
       warning,
     };
   }
