@@ -3,11 +3,18 @@ import { test, expect } from '@playwright/test';
 import { openApp, collectErrors, waitSaved } from './app.mjs';
 
 const state = page => page.evaluate(() => PID.Tour3D.state);
+/** Firefox has no WebGL on a computer without graphics: nothing to fly through there. Chromium always has it. */
+async function needs3D(page, browserName) {
+  const webgl = await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'));
+  test.skip(browserName === 'firefox' && !webgl, 'no WebGL in this Firefox');
+  expect(webgl, 'WebGL').toBe(true);
+}
 const mode = page => page.evaluate(() => document.querySelector('.v3d-toggle [aria-selected="true"]').dataset.mode);
 
-test('the Tour tab flies through the plant; P&ID and 3D lead out of it', async ({ page }) => {
+test('the Tour tab flies through the plant; P&ID and 3D lead out of it', async ({ page, browserName }) => {
   const errors = collectErrors(page);
   await openApp(page);
+  await needs3D(page, browserName);
   const tabs = page.locator('.v3d-toggle button');
   await expect(tabs).toHaveText(['P&ID', '3D', 'Tour']);
   await tabs.nth(2).click();
@@ -29,10 +36,11 @@ test('the Tour tab flies through the plant; P&ID and 3D lead out of it', async (
   expect(errors).toEqual([]);
 });
 
-test('a tour movie is recorded and downloaded', async ({ page }) => {
+test('a tour movie is recorded and downloaded', async ({ page, browserName }) => {
   test.setTimeout(150_000); // 3D and video are both made in software here, slow beside other tests
   await page.setViewportSize({ width: 800, height: 500 });
   await openApp(page);
+  await needs3D(page, browserName);
   await page.locator('.v3d-toggle button').nth(2).click();
   await expect.poll(async () => (await state(page)).dur, { timeout: 30_000 }).toBeGreaterThan(1);
   const download = page.waitForEvent('download', { timeout: 100_000 });
@@ -43,7 +51,7 @@ test('a tour movie is recorded and downloaded', async ({ page }) => {
   expect((await download).suggestedFilename()).toMatch(/3D tour\.(mp4|webm)$/);
 });
 
-test('an encoder that gives no pictures is reported, and the next movie is WebM', async ({ page }) => {
+test('an encoder that gives no pictures is reported, and the next movie is WebM', async ({ page, browserName }) => {
   await page.addInitScript(() => {
     window.recorders = [];
     window.MediaRecorder = class {
@@ -54,6 +62,7 @@ test('an encoder that gives no pictures is reported, and the next movie is WebM'
     };
   });
   await openApp(page);
+  await needs3D(page, browserName);
   await page.evaluate(() => PID.Commands.run('view.recordTour3d'));
   await page.evaluate(() => PID.Tour3D.seek(PID.Tour3D.state.dur));
   await expect(page.locator('.tour-rec-label')).toContainText('Saving movie');
@@ -61,6 +70,23 @@ test('an encoder that gives no pictures is reported, and the next movie is WebM'
   expect((await state(page)).recording).toBe(false);
   await page.evaluate(() => PID.Commands.run('view.recordTour3d'));
   expect(await page.evaluate(() => recorders.map(r => r.mimeType.split(';')[0]))).toEqual(['video/mp4', 'video/webm']);
+});
+
+test('without WebGL, Tour says so and the drawing stays usable', async ({ page }) => {
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...a) { return /webgl/.test(type) ? null : get.call(this, type, ...a); };
+  });
+  await openApp(page);
+  const tabs = page.locator('.v3d-toggle button');
+  await tabs.nth(2).click();
+  await expect(page.locator('.v3d-empty')).toContainText('WebGL is not available');
+  expect((await state(page)).touring).toBe(false);
+  await page.evaluate(() => PID.Commands.run('view.recordTour3d'));
+  expect((await state(page)).recording).toBe(false);
+  await tabs.nth(0).click();
+  expect(await mode(page)).toBe('pid');
+  await expect(page.locator('#canvas-wrap')).toBeVisible();
 });
 
 test('the guided tour explains the drawing, not the 3D view, and brings the view back', async ({ page }) => {

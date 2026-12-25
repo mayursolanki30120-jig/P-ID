@@ -51,6 +51,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps ${{ matrix.browser }}
+      # Firefox draws WebGL (the 3D view) with the system's software renderer; Chromium brings its own
+      - if: matrix.browser == 'firefox'
+        run: sudo apt-get install -y libegl1 libgl1-mesa-dri
       - run: npx playwright test --project=${{ matrix.browser }}
         env:
           CI: 'true'
