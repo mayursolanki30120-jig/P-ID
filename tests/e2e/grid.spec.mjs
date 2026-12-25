@@ -130,6 +130,7 @@ test('items on closed sheets, locks, double tags, and showing an item', async ({
 });
 
 test('choices, sorting, and a large table that only draws the rows in view', async ({ page }) => {
+  test.slow(); // 1500 lines; recording the trace makes every step several times slower
   await openApp(page);
   await page.evaluate(() => { const d = PID.app.doc; d.add(Array.from({ length: 1500 }, (x, i) => ({ type: 'pipe', lineType: 'process', lineNo: `A-${i}`, points: [[0, i], [9, i]], props: { size: String(1500 - i) } }))); d.commit('many'); });
   await openTable(page, 'lines');

@@ -11,7 +11,7 @@ window.PID = window.PID || {};
    * 2.1 Basics
    * ============================================================================================================== */
 
-  PID.version = '1.0.0';
+  PID.version = '1.1.0-test.1';
   PID.MM = 3.7795275591; // world units per mm
   PID.svgNS = 'http://www.w3.org/2000/svg';
   PID.xlinkNS = 'http://www.w3.org/1999/xlink';
@@ -636,6 +636,7 @@ window.PID = window.PID || {};
     { key: 'designTemp', label: 'Design temp.', type: 'text', default: '' },
     { key: 'material', label: 'Material of construction (MOC)', type: 'text', default: '' },
     { key: 'lining', label: 'Lining / coating', type: 'text', default: '' },
+    { key: 'eqType', label: 'Type (e.g. JACKETED, LIMPET, S&T)', type: 'text', default: '' },
   ];
   /** Capacity (litres) for equipment that holds a volume: reactors, filters, vessels and tanks. */
   const CAPACITY_FIELD = { key: 'capacity', label: 'Capacity', type: 'number', unit: 'L', default: '' };
@@ -714,6 +715,145 @@ window.PID = window.PID || {};
       else if (Math.abs(ps[0].y - ps[1].y) > 1e-6) problems.push('inline symbol ports[0] and ports[1] must share the same y');
     }
     return problems;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------------------
+   * Item nozzles (item.nozzles): flanges and NB sizes on equipment connections, like on a P&ID.
+   *   {id, port, size, flange}        flange / size on one of the symbol's own nozzles (port = its port id)
+   *   {id, x, y, dir, size, flange}   an extra nozzle: x, y on the shell outline (local symbol units), pointing dir;
+   *                                    it is a port (id = nozzle id) that lines connect to like any other
+   * Either kind can carry a header (manifold): header: {height, spacing, side, branches: [{id, size, flange}], end}. The nozzle then
+   * ends in a cross pipe with one flanged connection per branch; lines connect to the branches (port id = branch id)
+   * and no longer to the nozzle itself.
+   * ------------------------------------------------------------------------------------------------------------- */
+  const NZ_LEN = 14;   // extra nozzle stub length
+  const NZ_DIRS = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
+  function itemNozzles(item) {
+    return item && Array.isArray(item.nozzles) ? item.nozzles.filter(n => n && typeof n === 'object' && n.id) : [];
+  }
+  /** {sx, sy: shell end, px, py: port end, dx, dy: outward unit vector, builtin} of a nozzle, or null. */
+  function nozzleGeom(n, def) {
+    if (n.port) {
+      const p = (def.ports || []).find(q => q.id === n.port);
+      if (!p) return null;
+      const v = NZ_DIRS[p.dir] || [0, -1];
+      return { sx: +p.x - v[0] * NZ_LEN, sy: +p.y - v[1] * NZ_LEN, px: +p.x, py: +p.y, dx: v[0], dy: v[1], dir: p.dir, builtin: true };
+    }
+    const v = NZ_DIRS[n.dir] || [0, -1];
+    const x = +n.x || 0, y = +n.y || 0, len = +n.len > 0 ? +n.len : NZ_LEN;   // len: set by "Arrange nozzles" (one row)
+    return { sx: x, sy: y, px: x + v[0] * len, py: y + v[1] * len, dx: v[0], dy: v[1], dir: n.dir in NZ_DIRS ? n.dir : 'N', builtin: false };
+  }
+  const HDR_BRANCH = 14;   // branch stub length on a header
+  const hasHeader = n => !!(n && n.header && Array.isArray(n.header.branches) && n.header.branches.length);
+  /** Header of a nozzle in local units: {g (nozzle), cx, cy (where the riser meets the cross pipe), ux, uy (along it),
+   *  a, z (its two ends along u), side, branches: [{b, sx, sy, px, py, dx, dy, dir}], end}, or null. Branches run left to
+   *  right (top to bottom on side nozzles). header.side: 'center' (default), or 'left' / 'right' - the line rises from
+   *  the nozzle, turns and runs to that side, as drawn on plant P&IDs. header.end: connection at the far end of it. */
+  function headerGeom(n, def) {
+    const g = hasHeader(n) && nozzleGeom(n, def);
+    if (!g) return null;
+    const h = n.header, k = h.branches.length, height = +h.height > 0 ? +h.height : 10, sp = +h.spacing > 0 ? +h.spacing : 20;
+    const side = h.side === 'left' || h.side === 'right' ? h.side : 'center', sg = side === 'left' ? -1 : 1;
+    const ux = Math.abs(g.dy), uy = Math.abs(g.dx);
+    const cx = g.px + g.dx * height, cy = g.py + g.dy * height;
+    const at = i => (side === 'center' ? (i - (k - 1) / 2) * sp : side === 'left' ? (i - k) * sp : (i + 1) * sp);
+    const far = side === 'center' ? (k - 1) * sp / 2 + 5 : sg * (k * sp + 8);
+    const branches = h.branches.map((b, i) => {
+      const t = at(i), sx = cx + ux * t, sy = cy + uy * t;
+      return { b, sx, sy, px: sx + g.dx * HDR_BRANCH, py: sy + g.dy * HDR_BRANCH, dx: g.dx, dy: g.dy, dir: g.dir };
+    });
+    let end = null;
+    if (h.end) {
+      const sx = cx + ux * far, sy = cy + uy * far;
+      end = { b: h.end, sx, sy, px: sx + ux * sg * 8, py: sy + uy * sg * 8, dx: ux * sg, dy: uy * sg, dir: ux ? (sg < 0 ? 'W' : 'E') : (sg < 0 ? 'N' : 'S') };
+    }
+    return { g, cx, cy, ux, uy, side, a: side === 'center' ? -far : 0, z: far, height, branches, end };
+  }
+  /** All connections of a header: its branches, then the one at the end of the line. */
+  const headerConns = n => (hasHeader(n) ? n.header.branches.concat(n.header.end ? [n.header.end] : []) : []);
+  /** Size text of an equipment connection (built-in port, added nozzle or header branch); '' when none is given. */
+  function nozzleSize(item, portId) {
+    for (const n of itemNozzles(item)) {
+      if ((n.port || n.id) === portId) return String(n.size || '').trim();
+      const b = headerConns(n).find(q => q.id === portId);
+      if (b) return String(b.size || '').trim();
+    }
+    return '';
+  }
+
+  /** Ports added by an item's extra nozzles (local symbol units). */
+  function nozzlePorts(item, def) {
+    const out = [];
+    for (const n of itemNozzles(item)) {
+      const H = headerGeom(n, def);
+      if (H) {
+        H.branches.forEach((q, i) => out.push({ id: String(q.b.id), x: q.px, y: q.py, dir: H.g.dir, kind: 'process', header: { base: n.port || n.id, i, n: H.branches.length, side: H.side } }));
+        if (H.end) out.push({ id: String(H.end.b.id), x: H.end.px, y: H.end.py, dir: H.end.dir, kind: 'process', header: { base: n.port || n.id, end: true, n: H.branches.length, side: H.side } });
+        if (!n.port) out.push({ id: String(n.id), x: H.g.px, y: H.g.py, dir: H.g.dir, kind: 'process' });
+        continue;
+      }
+      if (n.port) continue;
+      const g = nozzleGeom(n, def);
+      if (g) out.push({ id: String(n.id), x: g.px, y: g.py, dir: g.dir, kind: 'process' });
+    }
+    return out;
+  }
+  /** Drawing primitives of an item's nozzles: stub, flange pair, size text. */
+  function nozzleShapes(item, def) {
+    const out = [];
+    for (const n of itemNozzles(item)) {
+      const g = nozzleGeom(n, def);
+      if (!g) continue;
+      const r = v => Math.round(v * 100) / 100;
+      const H = headerGeom(n, def);
+      if (H) {
+        const ln = (x1, y1, x2, y2, sw) => out.push(Object.assign({ t: 'line', x1: r(x1), y1: r(y1), x2: r(x2), y2: r(y2) }, sw ? { sw } : {}));
+        ln(g.px, g.py, H.cx, H.cy);
+        ln(H.cx + H.ux * H.a, H.cy + H.uy * H.a, H.cx + H.ux * H.z, H.cy + H.uy * H.z, H.side === 'center' ? 2.6 : 0);
+        if (H.side !== 'center' && H.height >= 14) {
+          // flow into the nozzle
+          const bx = g.px + g.dx * 9, by = g.py + g.dy * 9;
+          out.push({ t: 'polyline', pts: [[g.px + g.dx, g.py + g.dy], [bx + H.ux * 3.2, by + H.uy * 3.2], [bx - H.ux * 3.2, by - H.uy * 3.2], [g.px + g.dx, g.py + g.dy]].map(q => q.map(r)), fill: 'currentColor' });
+        }
+        for (const q of H.branches.concat(H.end ? [H.end] : [])) {
+          ln(q.sx, q.sy, q.px, q.py);
+          if (q.b.flange !== false) for (const k of [5, 2.6]) {
+            const cx = q.px - q.dx * k, cy = q.py - q.dy * k, vx = Math.abs(q.dy) * 3.6, vy = Math.abs(q.dx) * 3.6;
+            ln(cx - vx, cy - vy, cx + vx, cy + vy, 1.1);
+          }
+        }
+      }
+      if (!g.builtin) out.push({ t: 'line', x1: r(g.sx), y1: r(g.sy), x2: r(g.px), y2: r(g.py) });
+      if (n.flange !== false) {
+        // two flange faces across the stub, close to the port end
+        for (const k of [5, 2.6]) {
+          const cx = g.px - g.dx * k, cy = g.py - g.dy * k;
+          out.push({ t: 'line', x1: r(cx - g.dy * 3.6), y1: r(cy - g.dx * 3.6), x2: r(cx + g.dy * 3.6), y2: r(cy + g.dx * 3.6), sw: 1.1 });
+        }
+      }
+    }
+    return out;
+  }
+  /** Size labels of an item's nozzles: [{x, y (local port end), dir, text}]. Drawn upright in world space by
+   *  js/render.js (vertical beside top / bottom nozzles, horizontal above side nozzles, as on a P&ID sheet). */
+  function nozzleLabels(item, def) {
+    if (!item || item.showNozzleSizes === false) return [];
+    const out = [];
+    for (const n of itemNozzles(item)) {
+      const size = String(n.size || '').trim();
+      const H = headerGeom(n, def);
+      if (H) {
+        for (const q of H.branches) if (String(q.b.size || '').trim()) out.push({ x: q.sx, y: q.sy, dir: H.g.dir, text: String(q.b.size).trim(), off: 2.5 }); // along the stub, below the valve
+        if (H.end && String(H.end.b.size || '').trim()) out.push({ x: H.end.px, y: H.end.py, dir: H.end.dir, text: String(H.end.b.size).trim(), below: true });
+        // size of the header itself: past the end of a centred cross pipe, beside the nozzle of a one-sided one
+        if (size && H.side !== 'center') out.push({ x: H.g.px, y: H.g.py, dir: H.g.dir, text: size, off: 2.5 });
+        else if (size) out.push({ x: H.cx + H.ux * H.z, y: H.cy + H.uy * H.z, dir: H.ux ? 'E' : 'S', text: size });
+        continue;
+      }
+      const g = size && nozzleGeom(n, def);
+      if (g) out.push({ x: g.px, y: g.py, dir: g.dir, text: size });
+    }
+    return out;
   }
 
   function mergedProps(def, props) {
@@ -797,7 +937,8 @@ window.PID = window.PID || {};
     const out = [];
     const S = PID.svg;
 
-    (def.shapes || []).forEach((p, idx) => {
+    const nzShapes = item && item.nozzles ? nozzleShapes(item, def) : [];
+    (nzShapes.length ? (def.shapes || []).concat(nzShapes) : (def.shapes || [])).forEach((p, idx) => {
       if (!p || (p.when !== undefined && !evalWhen(p.when, props))) { out.push(null); return; }
       let el = null;
       const n = v => +v || 0;
@@ -1008,6 +1149,28 @@ window.PID = window.PID || {};
     },
     customAll: () => Array.from(registry.values()).filter(d => d.custom),
 
+    /** The built-in definition a user-made one was copied from, or null. Copies store it as `base`; older copies are
+     *  recognised by their name ("Copy of …") or, when renamed, by the keywords they inherited. */
+    baseOf(def) {
+      if (!def) return null;
+      const builtin = id => { const b = id && registry.get(id); return b && !b.custom ? b : null; };
+      if (!def.custom) return builtin(def.id);
+      if (def.base) return builtin(def.base);
+      const list = Array.from(registry.values()).filter(d => !d.custom && !!d.equipment === !!def.equipment && !!d.instrument === !!def.instrument);
+      const name = String(def.name || '').replace(/^(\s*copy of\s+)+/i, '').trim().toLowerCase();
+      const same = list.find(d => d.name.toLowerCase() === name);
+      if (same) return same;
+      const own = new Set((def.keywords || []).map(k => String(k).toLowerCase()));
+      let best = null, score = 0;
+      if (own.size >= 3) for (const d of list) {
+        const kw = d.keywords || [];
+        const hit = kw.filter(k => own.has(String(k).toLowerCase())).length;
+        const sc = hit / Math.max(own.size, kw.length);
+        if (hit >= 3 && sc > score) { best = d; score = sc; }
+      }
+      return score >= 0.7 ? best : null;
+    },
+
     /** Ranked search over name, id, keywords and category. Every query word must match something. */
     search(query) {
       const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
@@ -1047,6 +1210,7 @@ window.PID = window.PID || {};
     normalize: normalizeDef,
     mergedProps,
     contentBBox,
+    itemNozzles, nozzleGeom, nozzlePorts, nozzleShapes, nozzleLabels, NZ_LEN, hasHeader, headerGeom, headerConns, nozzleSize,
     dashArray: dash => dashArray(dash, 1),
 
     /** SVG string of a fitted, centred thumbnail. opts: {padding=4, props, tag, color}. */
@@ -1084,13 +1248,22 @@ window.PID = window.PID || {};
       return str;
     },
 
-    /** Ports in world coordinates: [{id, x, y, dir, kind}]. Optional `def` overrides the registry lookup. */
-    portsWorld(item, def) {
+    /** Ports in world coordinates: [{id, x, y, dir, kind}]. Optional `def` overrides the registry lookup. A nozzle that
+     *  carries a header is left out (lines connect to the header's branches) unless opts.all; there branches also
+     *  have `header: {base, i, n}`. */
+    portsWorld(item, def, opts) {
       def = def || Symbols.get(item.symbol) || Symbols.missing(item.symbol);
       const m = Geom.itemMatrix(item, def);
-      return (def.ports || []).map(p => {
+      const extra = item && item.nozzles ? nozzlePorts(item, def) : [];
+      const all = !!(opts && opts.all);
+      const taken = all ? null : new Set(extra.filter(p => p.header).map(p => p.header.base));
+      let list = extra.length ? (def.ports || []).concat(extra) : (def.ports || []);
+      if (taken && taken.size) list = list.filter(p => !taken.has(p.id));
+      return list.map(p => {
         const w = Geom.apply(m, +p.x || 0, +p.y || 0);
-        return { id: p.id, x: Math.round(w.x * 1e6) / 1e6, y: Math.round(w.y * 1e6) / 1e6, dir: Geom.rotateDir(p.dir || 'any', item), kind: p.kind || 'process' };
+        const q = { id: p.id, x: Math.round(w.x * 1e6) / 1e6, y: Math.round(w.y * 1e6) / 1e6, dir: Geom.rotateDir(p.dir || 'any', item), kind: p.kind || 'process' };
+        if (all && p.header) q.header = p.header;
+        return q;
       });
     },
     port(item, portId, def) {

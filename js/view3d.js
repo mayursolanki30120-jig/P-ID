@@ -325,6 +325,53 @@
     };
   }
 
+  /** Capacity in litres: the Capacity field, else what the data text says ("CAPACITY: 2.4 m³", "500 L", or only a number). */
+  function litresOf(item) {
+    const own = PID.Model.capacityOf ? PID.Model.capacityOf(item) : null;
+    if (own) return own;
+    const txt = String((item.props && item.props.data) || '').trim();
+    const m = txt.match(/(?:CAPACITY|CAP\.?|VOLUME|VOL\.?)\s*[:=]?\s*(\d[\d.,]*)\s*(m3|m³|kl|l|lit\w*|ltr\w*)?(?![\w³])/i)
+      || txt.match(/^(\d[\d.,]*)\s*(m3|m³|kl|l|lit\w*|ltr\w*)?$/i);
+    if (!m) return null;
+    const v = parseFloat(m[1].replace(/,(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+    return v > 0 ? v * (/^(m3|m³|kl)$/i.test(m[2] || '') ? 1000 : 1) : null;
+  }
+
+  /** Start of an equipment label: '8,000 L · ', or a hint when the body has its default size. */
+  function capText(r) {
+    const l = litresOf(r.item);
+    if (l) return `${PID.Model.fmtCapacity(l)} · `;
+    const d = r.ctx.dims || {};
+    return PID.Symbols.hasCapacity(r.def) && !d.dia && !d.height && !d.length ? 'Capacity not set · ' : '';
+  }
+
+  /** Body dimensions (m) that hold the equipment's capacity: {dia, height} or {dia, length}, or null when no capacity
+   *  is given or the kind has no volume. The proportions follow the symbol, within what such equipment really has. */
+  function capacityDims(kind, id, item, ww, hw) {
+    const litres = litresOf(item);
+    if (!litres) return null;
+    const V = litres / 1000, tall = hw / Math.max(1, ww);
+    if (kind === 'sphere') return { dia: Math.cbrt(6 * V / Math.PI) };
+    const lying = (kind === 'hdrum' && hw <= ww * 1.35) || (kind === 'vvessel' && ww > hw * 1.35);
+    const range = { reactor: [1.3, 1.3] /* same for reactors and mixing tanks: more litres is always wider and taller */, vvessel: [1.1, 3], hdrum: [1.4, 3], cone: [1.1, 2.5], column: [5, 14], tank: [0.8, 1.5] }[kind];
+    if (!range) return null;
+    const k = lying ? clamp(ww / Math.max(1, hw), 1.5, 4) : clamp(tall * (kind === 'column' ? 1.5 : 1), range[0], range[1]);   // height (length) : diameter
+    // volume of a body of diameter 1 with these proportions (same heads / cone as the builders draw)
+    const area = Math.PI / 4, hh = lying ? 0.25 : Math.min(0.25, k * 0.22);
+    let v1;
+    if (kind === 'tank') v1 = area * k * (/^(tank\.(coneroof|domeroof)|vessel\.gasholder)$/.test(id) ? 0.86 : 1);
+    else if (kind === 'cone') { const cone = Math.min(0.7, k * 0.35); v1 = area * (k - hh - cone + hh * 2 / 3 + cone / 3); }
+    else v1 = area * (k - 2 * hh + 2 * hh * 2 / 3);
+    const dia = Math.cbrt(V / v1);
+    return lying ? { dia, length: k * dia } : { dia, height: k * dia };
+  }
+
+  /** A user-made copy of a built-in symbol is modelled as that symbol (own size, ports and name are kept). */
+  function modelDef(def) {
+    const b = def && def.custom ? PID.Symbols.baseOf(def) : null;
+    return b ? Object.assign({}, def, { id: b.id, category: b.category }) : def;
+  }
+
   /** Model kind of a symbol definition. */
   function modelKind(def) {
     const id = def.id || '';
@@ -332,7 +379,7 @@
     if (has(/^tank\./) || id === 'vessel.gasholder') return 'tank';
     if (id === 'clarifier') return 'clarifier';
     if (has(/^column\./)) return 'column';
-    if (has(/^reactor\.(stirred|bioreactor)$/) || id === 'mixer.tank' || id === 'crystallizer' || id === 'vessel.jacketed') return 'reactor';
+    if (has(/^reactor\.(stirred|bioreactor|jacketed|jacketedplain|stirredplain|limpet|glasslined)$/) || id === 'mixer.tank' || id === 'crystallizer' || id === 'vessel.jacketed') return 'reactor';
     if (id === 'vessel.sphere') return 'sphere';
     if (id === 'vessel.cylinder') return 'gascyl';
     if (id === 'vessel.ibc') return 'ibc';
@@ -462,10 +509,12 @@
     // weld seams / girth rings
     kit.ring('steel', R + 0.004, 0.012, 0, y1, 0, 'y');
     kit.ring('steel', R + 0.004, 0.012, 0, y0, 0, 'y');
+    let jacketAt = null;                     // {r, y0, y1} of the jacket: side nozzles in its height start on it
     if (o.jacket) {
       const jy0 = y0 + 0.05, jy1 = y0 + (y1 - y0) * 0.62;
       kit.cyl('jacket', R * 1.06 + 0.02, jy1 - jy0, 0, (jy0 + jy1) / 2, 0, 'y', 36);
       kit.ring('steel', R * 1.06 + 0.03, 0.02, 0, jy1, 0, 'y');
+      jacketAt = { r: R * 1.06 + 0.02, y0: jy0, y1: jy1 };
     }
     if (o.skirt) {
       kit.cyl('skirt', R * 0.98, y0 - hh * 0.4, 0, (y0 - hh * 0.4) / 2, 0, 'y', 32);
@@ -475,7 +524,8 @@
       legs(kit, R, y0 + Math.min(0.25, (y1 - y0) * 0.1), o.legCount);
     }
     if (H > 1.6 && W > 0.7) manhole(kit, R, y0 + Math.min(0.9, (y1 - y0) * 0.35), m);
-    if (o.agitator) agitatorDrive(kit, y1 + hh * 0.92, clamp(W / 1.8, 0.7, 1.4));
+    const driveK = clamp(W / 1.8, c.sized ? 0.25 : 0.7, 1.4);
+    if (o.agitator) agitatorDrive(kit, y1 + hh * 0.92, driveK);
     if (o.platforms) {
       const top = y1 + hh * 0.3;
       if (base + H > 5) {
@@ -489,13 +539,14 @@
       ladder(kit, R, 0.15, y1 + hh + 1.0);
     }
     if (o.insulated) kit.cyl('insul', R + 0.06, (y1 - y0) * 0.98, 0, (y0 + y1) / 2, 0, 'y', 36);
-    return { kit, W, H, D: W, base, R };
+    // driveR: radius the agitator drive takes up in the middle of the top head (nozzles stay outside it)
+    return { kit, W, H, D: W, base, R, driveR: o.agitator ? 0.31 * driveK : 0, jacketAt };
   }
 
   function vesselDims(c, fallbackW, fallbackH, kw, kh) {
     const d = c.dims;
-    const W = clamp(d.dia || c.ww * (kw || SIZE), 0.35, 12);
-    const H = clamp(d.height || c.hw * (kh || SIZE), 0.5, 60);
+    const W = clamp(d.dia || c.ww * (kw || SIZE), c.sized ? 0.12 : 0.35, 12);
+    const H = clamp(d.height || c.hw * (kh || SIZE), c.sized ? 0.15 : 0.5, 60);
     return { W, H };
   }
 
@@ -515,12 +566,13 @@
   B.cone = c => {
     const { W, H } = vesselDims(c);
     const tall = c.def.id === 'silo';
-    return verticalVessel(c, { W, H, cone: true, base: tall ? 2.2 : clamp(H * 0.15, 0.8, 1.6), mat: tall ? 'tank' : 'vessel' });
+    // a hopper stacked on the equipment it feeds has no legs: it sits on the nozzle valves (close-coupled)
+    return verticalVessel(c, { W, H, cone: true, base: c.stacked ? 0.02 : tall ? 2.2 : clamp(H * 0.15, 0.8, 1.6), mat: tall ? 'tank' : 'vessel' });
   };
   B.column = c => {
     const d = c.dims;
-    const W = clamp(d.dia || c.ww * SIZE * 1.1, 0.5, 8);
-    const H = clamp(d.height || c.hw * SIZE * 1.6, 3, 80);
+    const W = clamp(d.dia || c.ww * SIZE * 1.1, c.sized ? 0.12 : 0.5, 8);
+    const H = clamp(d.height || c.hw * SIZE * 1.6, c.sized ? 0.6 : 3, 80);
     const r = verticalVessel(c, { W, H, base: 2.0, skirt: true, platforms: true, mat: 'vessel', insulated: c.insulated && settings.insulation });
     // davit at top
     const THREE = T();
@@ -534,10 +586,21 @@
     const id = c.def.id;
     const r = verticalVessel(c, {
       W, H, base: clamp(H * 0.28, 1.0, 2.2), mat: id === 'reactor.bioreactor' ? 'stainless' : 'vessel', headMat: id === 'reactor.bioreactor' ? 'stainless' : null,
-      jacket: id !== 'mixer.tank', agitator: true, noTopPlatform: true, legCount: W > 2 ? 4 : 3,
+      jacket: id !== 'mixer.tank' && (c.item.props || {}).jacket !== false, agitator: true, noTopPlatform: true, legCount: W > 2 ? 4 : 3,
     });
+    const R = W / 2, hh0 = Math.min(R * 0.5, H * 0.22), yb = r.base + hh0, yt = r.base + H - hh0;
+    // limpet (half pipe) coil welded round the shell
+    if ((c.item.props || {}).coil === 'limpet') {
+      const pr = clamp(R * 0.05, 0.015, 0.06), rc = r.jacketAt ? r.jacketAt.r : R, top = r.jacketAt ? r.jacketAt.y1 : yb + (yt - yb) * 0.85;
+      for (let y = yb + pr * 2; y < top; y += pr * 3.2) r.kit.ring('steel', rc + pr * 0.4, pr, 0, y, 0, 'y');
+    }
+    // body flange with clamps between head and shell
+    if (id === 'reactor.glasslined') {
+      const t = clamp(R * 0.05, 0.02, 0.08), n = Math.max(12, Math.round(R * 20));
+      for (const s of [-1, 1]) r.kit.cyl('steel', R * 1.08, t, 0, yt + s * t * 0.55, 0, 'y', 36);
+      for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; r.kit.cyl('steelDark', t * 0.45, t * 3.4, Math.cos(a) * R * 1.06, yt, Math.sin(a) * R * 1.06, 'y', 6); }
+    }
     // operator platform at the top tangent line with ladder (behind)
-    const R = W / 2;
     const topY = r.base + H - Math.min(R * 0.5, H * 0.22);
     if (r.base + H > 3.2) {
       const py = topY - 0.2;
@@ -556,8 +619,8 @@
   B.tank = c => {
     const d = c.dims;
     const id = c.def.id;
-    const W = clamp(d.dia || c.ww * SIZE * 1.6, 1.2, 80);
-    const H = clamp(d.height || c.hw * SIZE * 1.4, 1.0, 30);
+    const W = clamp(d.dia || c.ww * SIZE * 1.6, c.sized ? 0.3 : 1.2, 80);
+    const H = clamp(d.height || c.hw * SIZE * 1.4, c.sized ? 0.3 : 1.0, 30);
     const R = W / 2;
     const kit = new Kit();
     const base = 0.3;
@@ -596,7 +659,7 @@
     return { kit, W, H, D: W, base: 0 };
   };
   B.sphere = c => {
-    const W = clamp(c.dims.dia || c.ww * SIZE * 1.4, 1, 30);
+    const W = clamp(c.dims.dia || c.ww * SIZE * 1.4, c.sized ? 0.3 : 1, 30);
     const R = W / 2, cy = R + Math.max(1.2, R * 0.6);
     const kit = new Kit();
     kit.sphere('vessel', R, R, R, 0, cy, 0, 40);
@@ -632,8 +695,8 @@
   B.hdrum = c => {
     if (c.hw > c.ww * 1.35) return B.vvessel(Object.assign({}, c, { ww: c.ww, hw: c.hw }));
     const d = c.dims;
-    const L = clamp(d.length || c.ww * SIZE * 1.15, 1, 40);
-    const D = clamp(d.dia || c.hw * SIZE * 1.15, 0.4, 8);
+    const L = clamp(d.length || c.ww * SIZE * 1.15, c.sized ? 0.3 : 1, 40);
+    const D = clamp(d.dia || c.hw * SIZE * 1.15, c.sized ? 0.15 : 0.4, 8);
     const R = D / 2, hh = R * 0.5;
     const base = clamp(0.8 + R * 0.25, 0.8, 1.8);
     const cy = base + R;
@@ -1052,8 +1115,33 @@
     return { kit, W, H, D, base: 0.15 };
   };
 
+  /** Header (manifold) on a nozzle: {mid, axis, dir, sp, half, r, from (nozzle root)} in model space, or null.
+   *  model.headers[base id] = {n, sp, lift, r}. On a round head the cross pipe follows the head, clear of the drive. */
+  function headerAt(model, c, baseId) {
+    const h = model.headers && model.headers[baseId];
+    const bp = h && c.ports.find(q => q.id === baseId);
+    if (!bp) return null;
+    const n = projectNozzle(model, c, bp);
+    let axis = [1, 0, 0];
+    if (n.dir[1] === 0) axis = [0, -1, 0];
+    else {
+      const l = Math.hypot(n.pos[0], n.pos[2]);
+      if (n.dir[1] > 0 && (model.driveR || model.topAt) && l > 0.05) axis = [-n.pos[2] / l, 0, n.pos[0] / l];
+      if (axis[0] < -1e-6) axis = V.mul(axis, -1);
+    }
+    if (h.axis) axis = h.axis;
+    const one = h.side === 'left' || h.side === 'right', half = (h.n - 1) * h.sp / 2 + h.r * 1.5 + 0.06;
+    const z = one ? (h.side === 'left' ? -1 : 1) * (h.n * h.sp + h.r * 1.5 + 0.06) : half;
+    return { mid: V.add(n.pos, V.mul(n.dir, NECK + h.lift)), axis, dir: n.dir, sp: h.sp, side: h.side, a: one ? 0 : -half, z, r: h.r, from: n.pos };
+  }
+
   /** Default nozzle: project the symbol port onto the model body box. rel = {dx, dy, dir} in P&ID units. */
   function projectNozzle(model, c, p) {
+    if (p.header) {
+      const H = headerAt(model, c, p.header.base);
+      if (H && p.header.end) return { pos: V.add(H.mid, V.mul(H.axis, H.z)), dir: V.mul(H.axis, H.z < 0 ? -1 : 1) };
+      if (H) return { pos: V.add(H.mid, V.mul(H.axis, H.side === 'left' ? (p.header.i - p.header.n) * H.sp : H.side === 'right' ? (p.header.i + 1) * H.sp : (p.header.i - (p.header.n - 1) / 2) * H.sp)), dir: H.dir.slice() };
+    }
     const W = model.W, H = model.H, base = model.base;
     const hx = c.ww / 2 || 1, hy = c.hw / 2 || 1;
     let x = clamp(p.dx / hx, -1, 1) * W / 2;
@@ -1071,8 +1159,24 @@
         else { dir = [0, p.dy < 0 ? 1 : -1, 0]; y = p.dy < 0 ? base + H : base; }
       }
     }
+    // jacket nozzles sit on the jacket (never above it, on the bare shell or the head)
+    const J = model.jacketAt;
+    if (J && dir[0] !== 0) {
+      const m = Math.min(0.18, (J.y1 - J.y0) / 4);
+      if (/^jacket/i.test(p.id)) y = clamp(y, J.y0 + m, J.y1 - m);
+      if (y > J.y0 && y < J.y1) x = dir[0] * J.r;
+    }
     // keep top/bottom nozzles inside the head footprint
     if (dir[1] !== 0) x = clamp(x, -W / 2 * 0.8, W / 2 * 0.8);
+    if (dir[1] > 0 && p.kind !== 'signal') {
+      const at = model.topAt && model.topAt[p.id];       // nozzle moved for the hopper standing on it
+      if (at) return { pos: [at[0], at[2] != null ? at[2] : y, at[1]], dir };
+      if (model.driveR) {
+        // spread the top nozzles over the ring between the drive and the edge of the head, in their P&ID order
+        const hi = W / 2 * 0.8, lo = Math.min(model.driveR + 0.14, W / 2 * 0.9);
+        x = (x > 0 ? 1 : -1) * (hi > lo ? lo + Math.abs(x) / hi * (hi - lo) : lo);
+      }
+    }
     return { pos: [x, y, 0], dir };
   }
 
@@ -1293,6 +1397,12 @@
     return r;
   }
 
+  /** Pipe radius of an equipment nozzle from its size text ("150NB", '2"'); 0 when no size is given. */
+  function nozzleRadius(item, portId) {
+    const size = PID.Symbols.nozzleSize(item, portId);
+    return parseFloat(size.replace(/[^\d.]/g, '')) > 0 ? pipeRadius({ lineType: 'process', props: { size } }) : 0;
+  }
+
   function fluidCode(pipe) {
     const f = (pipe.props && pipe.props.fluid) || '';
     if (f) return f;
@@ -1422,8 +1532,8 @@
 
     /* ---------- classify components */
     for (const it of comps) {
-      const def = doc.symbolDef(it);
-      const ports = safe(() => PID.Symbols.portsWorld(it, def), []) || [];
+      const def = modelDef(doc.symbolDef(it));
+      const ports = safe(() => PID.Symbols.portsWorld(it, def, { all: true }), []) || [];
       const bb = safe(() => PID.Symbols.bboxWorld(it, def), null) || { x: it.x - 20, y: it.y - 20, w: 40, h: 40 };
       const r = { id: it.id, item: it, def, ports, bb, ww: bb.w, hw: bb.h };
       r.ports = ports.map(p => Object.assign({}, p, { dx: p.x - it.x, dy: p.y - it.y }));
@@ -1453,6 +1563,40 @@
       if (best) { r.role = 'alias'; r.aliasOf = best.id; }
     }
 
+    /* ---------- hoppers stack on top of the equipment they feed
+     * A hopper's outlet (bottom nozzle) is followed through valves, fittings and other in-line items to the first
+     * piece of equipment: in 3D the hopper sits on top of that equipment, over the nozzle it feeds. */
+    const pipeMap = new Map(pipes.map(p => [p.id, p]));
+    const isHopperDef = def => (def && def.id) === 'bin.hopper';
+    function fedBy(h) {
+      const starts = procAdj(h.id).filter(a => { const own = a.end === 0 ? a.pipe.from : a.pipe.to; return own && own.port === 'bottom'; });
+      for (const s0 of starts) {
+        const seen = new Set([h.id]);
+        let q = [{ conn: s0.end === 0 ? s0.pipe.to : s0.pipe.from, n: 0 }];
+        for (let depth = 0; depth < 10 && q.length; depth++) {
+          const nq = [];
+          for (const { conn, n } of q) {
+            if (!conn || !conn.item || seen.has(conn.item)) continue;
+            seen.add(conn.item);
+            const r = rec[conn.item];
+            if (r && r.role === 'equipment') {
+              if (!isHopperDef(r.def) && !/^driver\./.test(r.def.id || '')) return { id: r.id, port: conn.port, drop: n };
+              continue;
+            }
+            if (r && r.role === 'alias') continue;
+            const n2 = n + (r && r.role === 'inline' ? inlineSpec(r.def).len + 0.12 : 0);   // length of the valves / fittings between hopper and nozzle
+            for (const a of procAdj(conn.item)) nq.push({ conn: a.end === 0 ? a.pipe.to : a.pipe.from, n: n2 });
+            const hp = pipeMap.get(conn.item);                 // a branch teed into a pipe: carry on along it
+            if (hp && !isSignal(hp)) nq.push({ conn: hp.from, n: n2 }, { conn: hp.to, n: n2 });
+          }
+          q = nq;
+        }
+      }
+      return null;
+    }
+    const stackOn = new Map();
+    for (const r of Object.values(rec)) if (r.role === 'equipment' && isHopperDef(r.def)) { const t = fedBy(r); if (t) stackOn.set(r.id, t); }
+
     /* ---------- equipment models */
     const eqs = [];
     for (const r of Object.values(rec)) {
@@ -1461,13 +1605,27 @@
       const connected = (adj.get(r.id) || []).map(a => a.pipe);
       const ctx = {
         item: r.item, def: r.def, ww: r.ww, hw: r.hw, ports: r.ports, kind,
-        dims: dataDims(r.item.props), insulated: connected.some(isInsulated),
+        dims: dataDims(r.item.props), insulated: connected.some(isInsulated), stacked: stackOn.has(r.id),
       };
+      // no dimensions in the data text: size the body from the capacity, so a small reactor is smaller than a big one
+      if (!ctx.dims.dia && !ctx.dims.height && !ctx.dims.length) {
+        const cd = capacityDims(kind, r.def.id || '', r.item, r.ww, r.hw);
+        if (cd) { ctx.dims = cd; ctx.sized = true; }
+      }
       const builder = B[kind] || B.box;
       const model = safe(() => builder(ctx), null) || B.box(ctx);
       model.kindRound = /vvessel|cone|column|reactor|tank|sphere/.test(kind) || (kind === 'shelltube' && ctx.hw > ctx.ww * 1.35) || (kind === 'hdrum' && ctx.hw > ctx.ww * 1.35);
       r.model = model;
       r.ctx = ctx;
+      // headers: branch spacing from the biggest flange on them
+      for (const p of r.ports) if (p.header) {
+        const H = (model.headers = model.headers || {}), b = p.header.base;
+        const h = H[b] = H[b] || { n: p.header.n, side: p.header.side, sp: 0.32, lift: 0.3, r: Math.max(0.07, nozzleRadius(r.item, b)) };
+        const pr = nozzleRadius(r.item, p.id) || 0.055;
+        h.sp = Math.max(h.sp, pr * 3.7 + 0.08);
+        h.r = Math.max(h.r, pr * 1.1);
+        h.lift = Math.max(h.lift, h.r * 1.5 + 0.12);
+      }
       r.kind = kind;
       r.pos = plan(r.item.x, r.item.y);
       // floor (level) the equipment stands on: its elevation lifts the whole model
@@ -1489,6 +1647,7 @@
       for (let i = 0; i < eqs.length; i++) {
         for (let j = i + 1; j < eqs.length; j++) {
           if (eqs[i].floor.index !== eqs[j].floor.index) continue; // different floors may share a plan position
+          if (eqs[i].stackOn || eqs[j].stackOn) continue;           // stacked hoppers are placed on their equipment below
           const a = fp(eqs[i]), b = fp(eqs[j]);
           const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) + CLEAR;
           const oz = Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0) + CLEAR;
@@ -1505,6 +1664,104 @@
         }
       }
       if (!moved) break;
+    }
+
+    // stacked hoppers: close-coupled on the nozzle they feed, the valves of the P&ID stacked in between, no legs and
+    // no own floor. Kept clear of a drive (motor / gearbox) in the middle of the top head.
+    const eqById = new Map(eqs.map(r => [r.id, r]));
+    for (const h of eqs) {                       // room for a hopper standing on a header branch
+      const s = stackOn.get(h.id), t = s && eqById.get(s.id), p = t && t.ports.find(q => q.id === s.port);
+      if (p && p.header) t.model.headers[p.header.base].sp = Math.max(t.model.headers[p.header.base].sp, Math.max(h.local.x1 - h.local.x0, h.local.z1 - h.local.z0) / 2 + 0.2);
+    }
+    for (const t of eqs) if (/^(reactor|vvessel)$/.test(t.kind) && t.model.R) ringNozzles(t);
+    /** Top nozzles of a reactor / vertical vessel: spread on a pitch circle all round the head, outside the drive.
+     *  From left to right they keep their P&ID order, taking turns at the front and the back. */
+    function ringNozzles(t) {
+      const m = t.model;
+      const tops = t.ports.filter(p => p.dir === 'N' && p.kind !== 'signal' && !p.header).sort((a, b) => a.dx - b.dx);
+      if (tops.length < 2) return;
+      const R = m.R, hh = Math.min(R * 0.5, m.H * 0.22);
+      const rho = Math.min(Math.max(R * 0.7, (m.driveR || 0) + 0.2), R * 0.88);
+      const y = m.base + m.H - hh * (1 - Math.sqrt(1 - (rho / R) * (rho / R)));    // on the dished head
+      const need = tops.map(p => {                                                  // half width each one takes up
+        let w = (nozzleRadius(t.item, p.id) || 0.055) * 1.9 + 0.03;
+        const hd = m.headers && m.headers[p.id];
+        if (hd && hd.side !== 'left' && hd.side !== 'right') w = Math.max(w, (hd.n - 1) * hd.sp / 2 + hd.r * 1.5 + 0.2);
+        for (const h of eqs) {
+          const s = stackOn.get(h.id);
+          if (s && s.id === t.id && s.port === p.id) w = Math.max(w, Math.max(h.local.x1 - h.local.x0, h.local.z1 - h.local.z0) / 2 + 0.05);
+        }
+        return 2 * Math.asin(Math.min(1, w / rho));
+      });
+      const idx = tops.map((_, i) => i);
+      const order = idx.filter(i => i % 2 === 0).concat(idx.filter(i => i % 2 === 1).reverse()); // round the circle
+      // a one-sided header leaves the head along a tangent: keep the arc it passes over free on that side
+      const pre = tops.map(() => 0), post = tops.map(() => 0);
+      tops.forEach((p, i) => {
+        const hd = m.headers && m.headers[p.id];
+        if (!hd || (hd.side !== 'left' && hd.side !== 'right')) return;
+        const arc = Math.min(0.95, Math.atan(hd.n * hd.sp / rho));
+        ((hd.side === 'left') === (i % 2 === 0) ? pre : post)[i] = arc;        // front nozzles: left = back along the circle
+      });
+      const own = need.slice();
+      need.forEach((_, i) => { need[i] += pre[i] + post[i]; });
+      const sum = need.reduce((a, b) => a + b, 0), full = Math.PI * 2;
+      const k = sum > full ? full / sum : 1, free = Math.max(0, full - sum) / tops.length;
+      let th = Math.PI - (pre[order[0]] + own[order[0]] / 2) * k;
+      m.topAt = m.topAt || {};
+      for (const i of order) {
+        th += (pre[i] + own[i] / 2) * k;
+        m.topAt[tops[i].id] = [Math.cos(th) * rho, -Math.sin(th) * rho, y];          // left -> front -> right -> back
+        const hd = m.headers && m.headers[tops[i].id], s = i % 2 === 0 ? 1 : -1;
+        if (hd && (pre[i] || post[i])) hd.axis = [-Math.sin(th) * s, 0, -Math.cos(th) * s];
+        th += (post[i] + own[i] / 2) * k + free;
+      }
+    }
+    for (const h of eqs) {
+      const s = stackOn.get(h.id);
+      const t = s && eqById.get(s.id);
+      if (!t) continue;
+      h.stackOn = t.id;
+      const head = (t.model.base || 0) + (t.model.H || 0);           // local top of the body
+      const hr = Math.max(h.local.x1 - h.local.x0, h.local.z1 - h.local.z0) / 2;
+      let nx = 0, nz = 0, ny = head;
+      const p = t.ports.find(q => q.id === s.port);
+      const custom = p && t.model.nozzle ? safe(() => t.model.nozzle(p), null) : null;
+      const n = p ? (custom || safe(() => projectNozzle(t.model, t.ctx, p), null)) : null;
+      const onTop = !!(n && n.dir && n.dir[1] > 0.7);
+      if (onTop) { nx = custom && t.model.mirror ? -n.pos[0] : n.pos[0]; nz = n.pos[2]; ny = n.pos[1]; }
+      let gap = 2 * NECK + 0.06 + (s.drop || 0);                      // both necks + the valves on the drop
+      const dr = t.model.driveR || 0;
+      if (onTop && p.header) {
+        // on a header the hopper stays over its flange; above the drive when that is in the way
+        if (dr && Math.hypot(nx, nz) < dr + hr + 0.05) gap = Math.max(gap, t.local.y1 - ny + 0.15);
+      } else if (onTop && !custom && t.model.kindRound) {
+        // The nozzle itself moves out until hopper and valves are clear of the drive, so the drop stays straight.
+        // On a head too small for that it stays on the head and the hopper goes above the drive instead.
+        const edge = t.model.R * 0.85, d0 = Math.hypot(nx, nz);
+        let d = d0;
+        if (dr) {
+          d = Math.max(d0, Math.min(dr + Math.max(hr, 0.2) + 0.12, Math.max(edge, dr + 0.2)));
+          if (d < dr + hr + 0.05) gap = Math.max(gap, t.local.y1 - ny + 0.15);
+        }
+        // several hoppers on one head: turn round the head (to the front) until they are clear of each other
+        const others = t.hoppers || (t.hoppers = []);
+        const th0 = d0 > 1e-3 ? Math.atan2(nz, nx) : Math.PI;
+        let x = Math.cos(th0) * d, z = Math.sin(th0) * d;
+        if (dr || others.length) for (let k = 0; k <= 9; k++) {
+          const th = th0 + (nx > 0 ? 1 : -1) * k * Math.PI / 18;
+          const cx = d * Math.cos(th), cz = d * Math.sin(th);
+          if (others.every(q => Math.hypot(q.x - cx, q.z - cz) > q.r + hr + 0.08)) { x = cx; z = cz; break; }
+        }
+        if (!dr && !others.length) { x = nx; z = nz; }
+        others.push({ x, z, r: hr });
+        nx = x; nz = z;
+        (t.model.topAt || (t.model.topAt = {}))[p.id] = [nx, nz, ny];
+      }
+      h.pos[0] = t.pos[0] + nx - (h.local.x0 + h.local.x1) / 2;
+      h.pos[2] = t.pos[2] + nz - (h.local.z0 + h.local.z1) / 2;
+      h.pos[1] = t.pos[1] + ny + gap - h.local.y0;
+      h.floor = t.floor;
     }
 
     const obstacles = [];
@@ -1526,7 +1783,7 @@
       const pos = n.pos.slice(), dir = n.dir.slice();
       if (custom && r.model.mirror) { pos[0] = -pos[0]; dir[0] = -dir[0]; }
       const out = V.add(V.add(r.pos, pos), V.mul(dir, NECK));
-      return { pos: out, dir, base: V.add(r.pos, pos) };
+      return { pos: out, dir, base: V.add(r.pos, pos), vessel: r };
     }
 
     /* ---------- runs: chains of process pipes through in-line items */
@@ -1608,6 +1865,8 @@
       if (r && r.role === 'alias' && rec[r.aliasOf]) return rec[r.aliasOf].model.base + rec[r.aliasOf].model.H * 0.5;
       return null;
     }
+    /** Valve at the open end of a line: drawn as a real valve on the nozzle. */
+    const isEndValve = r => r.role === 'terminal' && /^valve\./.test(r.def.id || '');
     const pushOut = p => {
       for (let k = 0; k < 6; k++) {
         const hit = obstacles.find(b => p[0] > b.x0 - 0.4 && p[0] < b.x1 + 0.4 && p[2] > b.z0 - 0.4 && p[2] < b.z1 + 0.4 && p[1] < b.y1 + 0.3);
@@ -1630,7 +1889,7 @@
         const orec = other && rec[other.item];
         if (orec && orec.role === 'equipment') {
           const n = eqNozzle(orec, other.port);
-          const need = run.items.reduce((s, id) => s + inlineSpec(rec[id].def).len + 0.15, 0) + 0.55;
+          const need = run.items.reduce((s, id) => s + inlineSpec(rec[id].def).len + 0.15, 0) + (isEndValve(r) ? 0.12 : 0.55);          // a valve sits right on its nozzle
           let pos = V.add(n.pos, V.mul(n.dir || [0, 1, 0], need));
           const isVent = /vent|pvrv|silencer|flamearrestor|relief/.test(r.def.id || '');
           if (isVent && n.dir && n.dir[1] === 0) pos = V.add(pos, [0, 0.5, 0]);
@@ -1700,6 +1959,31 @@
       }
       return n;
     }
+    // solid bodies of round equipment (shell + drive) and the platform / ladder zone behind a reactor
+    const bodies = [];
+    for (const q of eqs) {
+      if (!q.model.R || !/^(reactor|vvessel|column|cone|tank)$/.test(q.kind)) continue;
+      const b = q.model.base || 0, top = b + q.model.H, j = q.model.jacketAt;
+      bodies.push({ x: q.pos[0], z: q.pos[2], R: j ? j.r : q.model.R, y0: q.pos[1] + b, y1: q.pos[1] + top });
+      if (q.model.driveR) bodies.push({ x: q.pos[0], z: q.pos[2], R: q.model.driveR, y0: q.pos[1] + top, y1: q.pos[1] + q.local.y1 });
+    }
+    function hitsBody(a, b, c, m) {
+      if (Math.max(a[1], b[1]) < c.y0 - m || Math.min(a[1], b[1]) > c.y1 + m) return false;
+      const dx = b[0] - a[0], dz = b[2] - a[2], l2 = dx * dx + dz * dz;
+      const t = l2 > 1e-9 ? clamp(((c.x - a[0]) * dx + (c.z - a[2]) * dz) / l2, 0, 1) : 0;
+      return Math.hypot(a[0] + dx * t - c.x, a[2] + dz * t - c.z) < c.R + m;
+    }
+    /** Number of solid bodies a path runs through. The stub of a top / bottom nozzle stands on its own head. */
+    function bodyHits(pts, r, A, B2) {
+      let n = 0;
+      for (let i = 1; i < pts.length; i++) {
+        if ((i === 1 && A.dir && Math.abs(A.dir[1]) > 0.5) || (i === pts.length - 1 && B2.dir && Math.abs(B2.dir[1]) > 0.5)) continue;
+        for (const c of bodies) if (hitsBody(pts[i - 1], pts[i], c, r + 0.02)) n++;
+      }
+      return n;
+    }
+    /** Vessel a horizontal nozzle belongs to. */
+    const ownVessel = P => (P.dir && P.dir[1] === 0 && P.base ? eqs.find(q => q.model.R && /^(reactor|vvessel)$/.test(q.kind) && q === P.vessel) : null);
     function scorePath(pts, r, skipFirst, skipLast) {
       let len = 0, hits = 0, lanes = 0;
       for (let i = 1; i < pts.length; i++) {
@@ -1716,26 +2000,37 @@
     }
     function route(A, B2, r) {
       const a = A.pos, b = B2.pos;
+      // a fitting straight in front of its nozzle (also on a header that runs at an angle)
+      if (A.dir && B2.dir) {
+        const ab = V.sub(b, a), l = V.len(ab), u = l > 1e-4 ? V.mul(ab, 1 / l) : null;
+        if (u && l < 1.5 && u[0] * A.dir[0] + u[1] * A.dir[1] + u[2] * A.dir[2] > 0.999 && u[0] * B2.dir[0] + u[1] * B2.dir[1] + u[2] * B2.dir[2] < -0.999) return [a.slice(), b.slice()];
+      }
       const a1 = A.dir ? V.add(a, V.mul(A.dir, STUB)) : a.slice();
       const b1 = B2.dir ? V.add(b, V.mul(B2.dir, STUB)) : b.slice();
       const cands = new Set([a1[1], b1[1]]);
       for (let e = 0.6; e <= maxTop + 1.6; e += 0.4) cands.add(Math.round(e * 100) / 100);
       cands.add(maxTop + 1.0);
       let best = null;
+      const around = [ownVessel(A), ownVessel(B2)].filter((v, i, l) => v && l.indexOf(v) === i);
       for (const E of cands) {
         if (A.dir && A.dir[1] > 0.5 && E < a1[1] - 1e-6) continue;
         if (A.dir && A.dir[1] < -0.5 && E > a1[1] + 1e-6) continue;
         if (B2.dir && B2.dir[1] > 0.5 && E < b1[1] - 1e-6) continue;
         if (B2.dir && B2.dir[1] < -0.5 && E > b1[1] + 1e-6) continue;
-        for (const xFirst of [true, false]) {
-          const p1 = [a1[0], E, a1[2]];
-          const mid = xFirst ? [b1[0], E, a1[2]] : [a1[0], E, b1[2]];
-          const p2 = [b1[0], E, b1[2]];
-          const pts = simplify3([a, a1, p1, mid, p2, b1, b]);
-          let s = scorePath(pts, r, !!A.dir, !!B2.dir);
-          // prefer leaving along a horizontal nozzle direction
-          if (A.dir && A.dir[1] === 0) s += xFirst === (Math.abs(A.dir[0]) > 0.5) ? 0 : 0.6;
+        const p1 = [a1[0], E, a1[2]], p2 = [b1[0], E, b1[2]];
+        const tryPath = (mids, extra) => {
+          const pts = simplify3([a, a1, p1, ...mids, p2, b1, b]);
+          const s = scorePath(pts, r, !!A.dir, !!B2.dir) + extra + bodyHits(pts, r, A, B2) * 300;
           if (!best || s < best.s) best = { s, pts };
+        };
+        for (const xFirst of [true, false]) {
+          // prefer leaving along a horizontal nozzle direction
+          tryPath([xFirst ? [b1[0], E, a1[2]] : [a1[0], E, b1[2]]], A.dir && A.dir[1] === 0 && xFirst !== (Math.abs(A.dir[0]) > 0.5) ? 0.6 : 0);
+        }
+        // side nozzles: ways round their vessel, in front of it or behind its platform
+        for (const v of around) {
+          const zs = [v.pos[2] + v.model.R * 1.06 + 0.45 + r, Math.min(v.box.z0, v.pos[2] - v.model.R * 1.06) - 0.3 - r];
+          for (const z of zs) tryPath([[a1[0], E, z], [b1[0], E, z]], 0);
         }
       }
       return best ? best.pts : simplify3([a, a1, b1, b]);
@@ -1851,17 +2146,39 @@
     for (const r of eqs) {
       const kit = r.model.kit;
       const used = new Set((adj.get(r.id) || []).filter(a => !isSignal(a.pipe)).map(a => (a.end === 0 ? a.pipe.from : a.pipe.to).port));
-      for (const portId of used) {
+      // reactors and vertical vessels show every nozzle of the P&ID; the ones without a pipe get a blind flange
+      const all = new Set(used);
+      if (/^(reactor|vvessel)$/.test(r.kind)) r.ports.forEach(p => { if (p.kind !== 'signal') all.add(p.id); });
+      for (const p of r.ports) if (p.header) { all.add(p.header.base); used.add(p.header.base); all.add(p.id); }
+      const vec = v => new THREE.Vector3(...(r.model.mirror ? [-v[0], v[1], v[2]] : v));
+      for (const baseId of Object.keys(r.model.headers || {})) {
+        // riser from the nozzle flange and the cross pipe with end caps
+        const H = headerAt(r.model, r.ctx, baseId);
+        if (!H) continue;
+        const face = V.add(H.from, V.mul(H.dir, NECK));
+        kit.rod('steel', H.r, vec(face), vec(H.mid), 16);
+        kit.rod('steelDark', H.r * 1.7, vec(V.add(face, V.mul(H.dir, 0.018))), vec(V.add(face, V.mul(H.dir, 0.053))), 18);
+        kit.rod('steel', H.r, vec(V.add(H.mid, V.mul(H.axis, H.a))), vec(V.add(H.mid, V.mul(H.axis, H.z))), 18);
+        for (const e of [H.a, H.z]) { const c = V.add(H.mid, V.mul(H.axis, e)); kit.sphere('steel', H.r, H.r, H.r, c[0] * (r.model.mirror ? -1 : 1), c[1], c[2], 14); }
+      }
+      for (const portId of all) {
         const n = eqNozzle(r, portId);
         if (!n.dir) continue;
-        const pr = Math.max(0.04, ...((adj.get(r.id) || []).filter(a => (a.end === 0 ? a.pipe.from : a.pipe.to).port === portId).map(a => pipeRadius(a.pipe)))) * 1.08;
+        const onHeader = (r.ports.find(q => q.id === portId) || {}).header;
+        const isBase = r.model.headers && r.model.headers[portId];
+        const pr = Math.max(0.04, nozzleRadius(r.item, portId), ...((adj.get(r.id) || []).filter(a => (a.end === 0 ? a.pipe.from : a.pipe.to).port === portId).map(a => pipeRadius(a.pipe))), isBase ? isBase.r / 1.08 : 0) * 1.08;
         const loc = V.sub(n.pos, r.pos);
         if (r.model.mirror) loc[0] = -loc[0];
         const dirL = n.dir.slice(); if (r.model.mirror) dirL[0] = -dirL[0];
-        const inner = V.sub(loc, V.mul(dirL, NECK + Math.min(r.model.W, r.model.H) * 0.3));
+        const inner = V.sub(loc, V.mul(dirL, NECK + (onHeader ? 0 : Math.min(r.model.W, r.model.H) * 0.3)));
         kit.rod(r.kind === 'pump' || r.kind === 'pumppd' || r.kind === 'pumprecip' ? 'pump' : 'steel', pr, new THREE.Vector3(...inner), new THREE.Vector3(...loc), 16);
         const fl = V.sub(loc, V.mul(dirL, 0.02));
         kit.rod('steelDark', pr * 1.7, new THREE.Vector3(...fl), new THREE.Vector3(...V.add(fl, V.mul(dirL, 0.035))), 18);
+        if (!used.has(portId)) {
+          const at = d => new THREE.Vector3(...V.add(fl, V.mul(dirL, d)));
+          kit.rod('steel', pr * 1.7, at(0.04), at(0.07), 18);
+          kit.rod('steelDark', pr * 0.5, at(0.07), at(0.085), 12);
+        }
       }
       const g = kit.build();
       g.position.set(r.pos[0], r.pos[1], r.pos[2]);
@@ -1869,7 +2186,7 @@
       const top = r.box.y1;
       const center = [(r.box.x0 + r.box.x1) / 2, (r.box.y0 + top) / 2, (r.box.z0 + r.box.z1) / 2];
       registerObject(r.id, g, 'equipment', center, {
-        tag: r.item.tag || '', desc: r.item.desc || (r.item.props && r.item.props.service) || r.def.name, major: true,
+        tag: r.item.tag || '', desc: capText(r) + (r.item.desc || (r.item.props && r.item.props.service) || r.def.name), major: true,
         pos: [center[0], top + 0.45, center[2]],
       });
     }
@@ -1908,21 +2225,33 @@
       pipeCount++;
     }
 
+    /** Turn / move an in-line item model (flow +x, stem +y) to pos along dir. Returns its stem direction. */
+    const orientItem = (g, pos, dir) => {
+      const d = new THREE.Vector3(...dir);
+      const up = Math.abs(d.y) > 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+      if (up.z) {
+        // on a reactor head the stem / handwheel points outward, away from the drive
+        const e = eqs.find(q => q.model.driveR && Math.hypot(pos[0] - q.pos[0], pos[2] - q.pos[2]) < q.model.R * 1.2 && pos[1] > q.pos[1] + q.model.base + q.model.H * 0.7);
+        const ox = e ? pos[0] - e.pos[0] : 0, oz = e ? pos[2] - e.pos[2] : 0, l = Math.hypot(ox, oz);
+        if (l > 0.05) up.set(ox / l, 0, oz / l);
+      }
+      const zz = new THREE.Vector3().crossVectors(d, up).normalize();
+      const yy = new THREE.Vector3().crossVectors(zz, d).normalize();
+      const m = new THREE.Matrix4().makeBasis(d, yy, zz);
+      g.quaternion.setFromRotationMatrix(m);
+      g.position.set(...pos);
+      return [yy.x, yy.y, yy.z];
+    };
+
     // in-line items
     for (const [id, on] of Object.entries(inlineOn)) {
       const r = rec[id];
       const kit = inlineKit(on.spec, on.r, { tap: /orifice|venturi|pitot/.test(r.def.id || ''), mat: pipeMat(on.fluid, false) });
       const g = kit.build();
-      const d = new THREE.Vector3(...on.dir);
-      const up = Math.abs(d.y) > 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
-      const zz = new THREE.Vector3().crossVectors(d, up).normalize();
-      const yy = new THREE.Vector3().crossVectors(zz, d).normalize();
-      const m = new THREE.Matrix4().makeBasis(d, yy, zz);
-      g.quaternion.setFromRotationMatrix(m);
-      g.position.set(...on.pos);
+      const up = orientItem(g, on.pos, on.dir);
       registerObject(id, g, 'inline', on.pos, r.item.showTag !== false && r.item.tag ? { tag: r.item.tag, minor: true, pos: V.add(on.pos, [0, on.r * 3 + 0.45, 0]) } : null);
       r.pos = on.pos;
-      r.up = [yy.x, yy.y, yy.z];
+      r.up = up;
     }
     // items that should have been in-line but were not reached (isolated loops): place by plan
     for (const r of Object.values(rec)) {
@@ -1958,6 +2287,14 @@
       }
       const p = r.pos;
       const d = r.dirOut || [0, -1, 0];
+      if (r.dirOut && isEndValve(r)) {
+        const run = runs.find(q => (q.start && q.start.item === r.id) || (q.end && q.end.item === r.id));
+        const spec = inlineSpec(r.def), out = V.mul(d, -1), pos = V.add(p, V.mul(out, spec.len / 2));
+        const g = inlineKit(spec, run ? run.r : 0.05, { mat: pipeMat(run ? run.fluid : 'process', false) }).build();
+        r.up = orientItem(g, pos, out);
+        registerObject(r.id, g, 'terminal', pos, r.item.tag && r.item.showTag !== false ? { tag: r.item.tag, minor: true, pos: V.add(pos, [0, 0.45, 0]) } : null);
+        continue;
+      }
       if (/vent/.test(id)) {
         kit.cyl('steel', 0.04, 0.3, p[0], p[1] + 0.15, p[2], 'y', 12);
         kit.add(G.torus(0.09, 0.04, Math.PI, 12), mat('steel'), new THREE.Vector3(p[0] + 0.09, p[1] + 0.3, p[2]), new THREE.Quaternion());
@@ -2142,7 +2479,7 @@
   function floorStructures(eqs, settings) {
     const byFloor = new Map();
     for (const r of eqs) {
-      if (!r.floor || r.floor.elev < 0.5) continue;
+      if (!r.floor || r.floor.elev < 0.5 || r.stackOn) continue;   // a hopper on its equipment needs no floor of its own
       if (!byFloor.has(r.floor.index)) byFloor.set(r.floor.index, []);
       byFloor.get(r.floor.index).push(r);
     }
@@ -3126,8 +3463,9 @@
 
   function syncToggle() {
     if (!st.toggleEl) return;
+    const mode = !st.active ? 'pid' : st.touring ? 'tour' : '3d'; // 'tour': js/tour3d.js
     st.toggleEl.querySelectorAll('button').forEach(b => {
-      const on = (b.dataset.mode === '3d') === st.active;
+      const on = b.dataset.mode === mode;
       b.setAttribute('aria-selected', String(on));
       b.classList.toggle('active', on);
     });
@@ -3229,7 +3567,7 @@
 
   PID.View3D = {
     init, show, hide, toggle, rebuild: () => rebuild(), fit: () => fit(true), setView, screenshot, stats, benchmark,
-    isActive: () => st.active, screenPos,
+    isActive: () => st.active, screenPos, syncToggle,
     requestRender, refreshHighlights: () => { applyHighlights(); requestRender(); }, pick, surfacePoint, focusOn, VIEWS,
     _state: () => st, _buildPlant: buildPlant, _settings: settings,
   };

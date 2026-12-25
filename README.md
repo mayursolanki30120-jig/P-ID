@@ -53,7 +53,8 @@ from it, in one offline file:
    `manifest.webmanifest` if you serve it from a web server).
 2. Double-click `index.html`, or drag it into a browser window. It runs from `file://`; nothing is uploaded anywhere.
 3. On the first start a sample project, **Bioreactor R-100 (sample)**, opens with a short welcome guide.
-   Close the guide with **Get started**. You can open it again under **Help ▸ Quick start**.
+   Close the guide with **Get started**, or press **Take the tour** to be shown round the screen. You can open the guide
+   again under **Help ▸ Quick start**, and the tour under **Help ▸ Guided tour**.
 
 Two sample drawings are included. Start new projects from them with **File ▸ New project** (`Alt+N`):
 
@@ -64,6 +65,9 @@ Two sample drawings are included. Start new projects from them with **File ▸ N
 
 ## 2. A tour of the screen
 
+**Help ▸ Guided tour** shows these areas one by one in the app itself: it rings each part of the screen and explains it.
+`→` / `←` go forward and back, `Esc` ends it. It changes nothing in your drawing or your settings.
+
 | Area | What it does |
 |---|---|
 | Menu bar | **File** (projects, versions, compare, import / export, print), **Edit**, **View** (zoom, panels, trace underlay, 3D, simulation, 3D insight, compare), **Insert** (texts, connectors, control templates), **Sheets** (multi-sheet projects), **Tools** (Assistant, Check, review, AI tools, tidy up, designer), **Process** (calcs, line sizing, stream table, fluids), **Documents** (datasheets, lists, loop sheets, HAZOP) and **Help**. Every command and its shortcut is listed here. |
@@ -72,7 +76,7 @@ Two sample drawings are included. Start new projects from them with **File ▸ N
 | Save state (top right) | *Saving…* / *Saved*. Every change is saved automatically. |
 | Toolbar | Select, Pan, Pipe and line type, Text, Rectangle, Ellipse, Line, Undo/Redo, Rotate, Flip, Delete, Align, Zoom, Grid, Snap, **Assistant**, **Check** (with the issue count), **Simulate**, **Documents**, **Save version**, **Designer**, **Export**. On narrower windows the labels go first (Save version and Designer before the others), then whole groups move into the **⋯** menu. |
 | Components panel | Search box (`/`), Lines section, Recent, Templates (control loops and stations), then the library by category. Grid or list view. `Ctrl+B` shows or hides it. |
-| Sheet | Drag the background to box-select. Scroll to zoom (pan with the middle mouse button, `Space`+drag or the Pan tool). The **P&ID / 3D** switch sits above it; sheet tabs sit below it. |
+| Sheet | Drag the background to box-select. Scroll to zoom (pan with the middle mouse button, `Space`+drag or the Pan tool). The **P&ID / 3D / Tour** switch sits above it; sheet tabs sit below it. |
 | Right panel | **Properties** of the selection (or of the whole drawing when nothing is selected), **History**, **Versions**, **Assistant**, **Check** and **Calc** (process calculations). `Ctrl+Shift+B` shows or hides it. When the panel is narrow the Assistant, Check and Calc tabs show only their icons (hover for the name). |
 | Status bar | Hints for the current tool, cursor position in mm, zoom, selection and item counts. |
 
@@ -99,6 +103,16 @@ drawing sheet stays white, like paper.
    (`Ctrl+F`) jumps to a tag.
 
 Right-click anything for a context menu with the commands that apply to it.
+
+### Equipment nozzles, headers and ball valves
+
+- **Nozzles** (Properties of a piece of equipment): give each nozzle a size and a flange, add extra nozzles on the outline,
+  or put a **header** (manifold) with several flanged branches on one. Lines connect to the branches. Valves and gauges that
+  stand on a header move with the equipment.
+- The detailed reactor is placed with its nozzle headers as a second undo step: `Ctrl+Z` leaves the bare reactor, and
+  *Place without headers* in the library's context menu skips them.
+- **Ball valves** have size, class and bore in Properties, with nominal flange and face-to-face dimensions. The certified
+  vendor drawing governs.
 
 ### Editing details
 
@@ -1044,6 +1058,14 @@ sheet:
   (or the last saved version) in the same undo step; options: include moved items, remove clouds of earlier revisions.
 - Clouds belong to the sheet: they print and export with it (SVG, PNG, PDF), are undoable and travel with versions.
   **Show revision clouds** hides them, **Remove revision clouds…** deletes them.
+
+### 3D tour and movie
+
+Press **Tour** beside **P&ID / 3D**. The camera flies round the plant and stops at up to eight pieces of equipment, with a
+caption for each. `Space` pauses, the slider jumps to any moment, dragging the picture pauses and lets you look around, `Esc`
+goes back to 3D. **Record movie** plays the tour once and saves it as a video (MP4, or WebM where the browser cannot make
+MP4). Keep the window in front while it records. This works offline. It is not the **Guided tour** in the Help menu, which
+explains the screen.
 
 ### 3D insight: walk, measure, clash check, plot plan
 

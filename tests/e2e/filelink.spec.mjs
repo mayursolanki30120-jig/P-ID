@@ -73,3 +73,35 @@ test('without the File System Access API, Save to file downloads the project ins
   await page.evaluate(() => PID.Commands.run('file.saveToFile'));
   expect((await download).suggestedFilename()).toMatch(/\.pid\.json$/);
 });
+
+test('a file linked while the stored link is still being looked up stays linked', async ({ page }) => {
+  await fakePicker(page);
+  // hold back the look-up that starts with the project, so that it answers "no file" after the user has chosen one
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open, held = [];
+    window.__hold = true;
+    window.__release = () => held.splice(0).forEach(f => f());
+    IDBFactory.prototype.open = function (name, ...rest) {
+      if (name !== 'pid-filelinks' || !window.__hold) return open.call(this, name, ...rest);
+      const late = {};
+      held.push(() => {
+        const rq = open.call(this, name, ...rest);
+        rq.onupgradeneeded = () => { late.result = rq.result; late.onupgradeneeded(); };
+        rq.onsuccess = () => { late.result = rq.result; late.onsuccess(); };
+      });
+      window.__heldCount = held.length;
+      return late;
+    };
+  });
+  await openApp(page);
+  expect(await page.evaluate(() => window.__heldCount)).toBeGreaterThan(0);
+  // the browser store must answer the look-up as it was before the file was chosen
+  await page.evaluate(() => { window.__hold = false; const get = IDBObjectStore.prototype.get; IDBObjectStore.prototype.get = function (k) { return this.name === 'handles' ? get.call(this, 'none') : get.call(this, k); }; });
+  await page.evaluate(() => PID.Commands.run('file.saveToFile'));
+  await expect.poll(async () => (await writes(page)).length).toBe(1);
+  await page.evaluate(() => window.__release());
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => PID.FileLink.status().state)).toBe('active');
+  await commitPump(page, 'P-LATE');
+  await expect.poll(async () => (await writes(page)).some(w => w.doc.items.some(i => i.tag === 'P-LATE'))).toBe(true);
+});

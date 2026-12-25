@@ -17,7 +17,7 @@ export default defineConfig({
   // Firefox runs on CI, and locally with PW_FIREFOX=1 (after `npx playwright install firefox`).
   projects: [
     { name: 'chromium', use: { browserName: 'chromium', channel } },
-    ...(process.env.CI || process.env.PW_FIREFOX ? [{ name: 'firefox', use: { browserName: 'firefox' } }] : []),
+    ...(process.env.CI || process.env.PW_FIREFOX ? [{ name: 'firefox', use: { browserName: 'firefox', launchOptions: { firefoxUserPrefs: { 'webgl.force-enabled': true } } } }] : []),
   ],
   use: {
     viewport: { width: 1600, height: 900 },

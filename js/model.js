@@ -249,6 +249,22 @@
         it.labelPos = LABEL_POS.indexOf(it.labelPos) >= 0 ? it.labelPos : (def.labelPos || 'bottom');
         it.labelDx = num(it.labelDx); it.labelDy = num(it.labelDy);
         it.props = Object.assign(defaultProps(def), isObj(it.props) ? it.props : {});
+        // extra / sized nozzles (see Symbols.nozzleShapes)
+        if (Array.isArray(it.nozzles)) {
+          // header (manifold) on a nozzle: several flanged branches
+          const header = n => {
+            const h = isObj(n.header) && Array.isArray(n.header.branches) ? n.header : null;
+            const br = h ? h.branches.filter(b => isObj(b) && b.id).map(b => ({ id: str(b.id), size: str(b.size), flange: b.flange !== false })) : [];
+            return br.length ? { header: Object.assign({ height: PID.clamp(num(h.height, 10), 6, 300), spacing: PID.clamp(num(h.spacing, 20), 8, 60), branches: br },
+              h.side === 'left' || h.side === 'right' ? { side: h.side } : {},
+              isObj(h.end) && h.end.id ? { end: { id: str(h.end.id), size: str(h.end.size), flange: h.end.flange !== false } } : {}) } : {};
+          };
+          it.nozzles = it.nozzles.filter(n => isObj(n) && n.id).map(n => n.port
+            ? Object.assign({ id: str(n.id), port: str(n.port), size: str(n.size), flange: n.flange !== false }, header(n))
+            : Object.assign({ id: str(n.id), x: num(n.x), y: num(n.y), dir: ['N', 'E', 'S', 'W'].indexOf(n.dir) >= 0 ? n.dir : 'N', size: str(n.size), flange: n.flange !== false },
+              num(n.len) > 0 ? { len: num(n.len) } : {}, header(n)));
+          if (!it.nozzles.length) delete it.nozzles;
+        } else delete it.nozzles;
         break;
       }
       case 'pipe': {

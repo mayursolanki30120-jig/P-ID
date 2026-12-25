@@ -436,12 +436,12 @@
 
   /* ---------------------------------------------- interactions ----------------------------------------------- */
 
-  function place(id) {
+  function place(id, opts) {
     const def = PID.Symbols.get(id);
     if (!def) { toast('That symbol is no longer in the library.', 'warn'); return; }
     const ed = editor();
     if (ed && typeof ed.startPlacing === 'function') {
-      try { ed.startPlacing(id); } catch (e) { console.error('[PID.Palette] startPlacing failed:', e); }
+      try { ed.startPlacing(id, opts); } catch (e) { console.error('[PID.Palette] startPlacing failed:', e); }
     } else {
       toast('The drawing editor is not ready.', 'warn');
     }
@@ -670,9 +670,11 @@
       items = [
         { type: 'header', label: def.name },
         { label: 'Place', icon: 'plus', shortcut: 'Enter', onClick: () => place(def.id) },
+        PID.Properties && PID.Properties.hasDefaultHeaders && PID.Properties.hasDefaultHeaders(def)
+          ? { label: 'Place without headers', icon: 'plus', onClick: () => place(def.id, { plain: true }) } : null,
         { label: 'Place at view centre', icon: 'crosshair', disabled: !(ed && ed.dropSymbol), onClick: () => placeAtCentre(def.id) },
         '-',
-      ];
+      ].filter(Boolean);
       if (def.custom) {
         items.push(
           { label: 'Edit in Designer…', icon: 'edit', onClick: () => openDesigner(def, 'edit') },
