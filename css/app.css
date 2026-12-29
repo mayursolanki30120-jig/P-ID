@@ -708,6 +708,24 @@ textarea.grid-input { height: 84px; padding: 4px 6px; resize: both; }
 .grid-status { flex: 1; font-size: 12.5px; min-height: 18px; }
 .grid-count { font-size: 12px; }
 
+/* Shared projects (js/share.js) */
+.share-pick { display: flex; gap: 6px; align-items: flex-start; cursor: pointer; }
+.share-modal td .small { font-size: 11.5px; }
+.share-modal .modal-body > p:focus { outline: none; }
+
+/* Projects folder (js/folder.js), also at the top of the project manager */
+.pm-folder { flex: none; }
+.pm-folder:empty { display: none; }
+.pm-folder { padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.folder-head { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
+.folder-head > span { flex: 1; min-width: 0; }
+.folder-head .btn { flex: none; }
+.folder-list { max-height: 190px; margin: 6px 0; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+.folder-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: 12px; padding: 5px 6px 5px 12px; }
+.folder-row + .folder-row { border-top: 1px solid var(--border); }
+.folder-name { font-weight: 600; font-size: 13px; }
+.folder-modal .folder-head { margin-top: 12px; }
+
 /* Changes from Excel (js/excel.js) */
 .xl-sum { margin: 0 0 8px; }
 .xl-problems { margin: 0 0 10px; padding-left: 18px; font-size: 12.5px; }

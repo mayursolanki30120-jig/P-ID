@@ -18,6 +18,7 @@
 
   const MAX_ENTRIES = 300;
   const MAX_SNAP_CHARS = 48 * 1024 * 1024; // memory budget of the undo stack (sum of snapshot lengths)
+  const MAX_REBASES = 40;                  // times that changes from another computer are kept for the steps before them
   const SAVE_DELAY = 800;
   const THUMB_INTERVAL = 20 * 1000;
   const AUTO_VERSION_INTERVAL = 10 * 60 * 1000;
@@ -43,6 +44,8 @@
     index: -1,
     snapChars: 0,
     trimmed: 0,             // undo steps dropped by the cap since the stack was reset
+    rebases: [],            // changes from other computers for the steps before them: [{n, fn, redo: Set of steps}]
+    rebased: 0,             // how many there were; entry.at = how many of them its snapshot contains
     applying: false,        // History is loading a snapshot itself (undo / redo / jump)
     loadLabel: null,        // label for the next non-'open' load (e.g. 'Restore "Version 2"')
     baseLabel: null,        // label for the next 'open' reset
@@ -256,7 +259,8 @@
   function resetStack(label) {
     if (!ensureBound()) return;
     const snap = snapshot();
-    state.entries = [{ label: label || 'Opened project', time: now(), snap, kind: 'open', base: true }];
+    state.entries = [{ label: label || 'Opened project', time: now(), snap, kind: 'open', base: true, at: state.rebased }];
+    state.rebases = [];
     state.index = 0;
     state.snapChars = snap.length;
     state.trimmed = 0;
@@ -266,6 +270,7 @@
   function pushEntry(entry) {
     for (let i = state.entries.length - 1; i > state.index; i--) state.snapChars -= state.entries[i].snap.length; // redo branch
     state.entries.length = state.index + 1;
+    entry.at = state.rebased;
     state.entries.push(entry);
     state.snapChars += entry.snap.length;
     // cap the stack (count and memory): keep the base entry, drop the oldest steps after it
@@ -282,11 +287,65 @@
     const e = state.entries[i];
     if (!e || !state.doc) return false;
     let json;
-    try { json = JSON.parse(e.snap); } catch (err) { console.error('[PID.History] corrupt snapshot', err); return false; }
+    try { json = drawingOf(e); } catch (err) { console.error('[PID.History] corrupt snapshot', err); return false; }
+    const notes = PID.MergeLib && e.notes ? PID.MergeLib.stillTwice(json, e.notes) : [];
     state.applying = true;
     try { state.doc.load(json, reason); } finally { state.applying = false; }
     state.index = i;
     emitChange();
+    markDirty();
+    if (notes.length) PID.Share.twice(notes);
+    if (reason === 'undo' && e.stays && e.stays.length) PID.Share.stays(e.stays);
+    e.stays = null;
+    return true;
+  }
+
+  const updating = new Set(); // steps that drawingOf is at work on
+  /** The drawing of a step, with what has come in from other computers since then. */
+  function drawingOf(e) {
+    const todo = state.rebases.filter(r => r.n > e.at);
+    let json = JSON.parse(e.snap);
+    if (!todo.length) return json;
+    const beside = by => () => { const x = state.entries[state.entries.indexOf(e) + by]; return x && !updating.has(x) ? drawingOf(x) : null; }; // the step next to it, on the side of the current one
+    updating.add(e);
+    try {
+      for (const r of todo) { const redo = r.redo.has(e); json = r.fn(json, redo, beside(redo ? -1 : 1)); e.notes = (e.notes || []).concat(r.fn.notes || []); e.stays = (e.stays || []).concat(r.fn.stays || []); }
+    } finally { updating.delete(e); }
+    keepSnap(e, JSON.stringify(json));
+    return json;
+  }
+  function keepSnap(e, snap) {
+    state.snapChars += snap.length - e.snap.length;
+    e.snap = snap;
+    e.at = state.rebased;
+  }
+
+  /** Somebody else's changes came in (js/share.js): show `json` (null: they do not change what is shown). No step is added.
+   *  fn(json, redo, beside) -> json puts the same changes into another step; that is done when somebody goes there, so that undo
+   *  takes back only what was done here. Changes that follow each other without own work between them become one (fn.after).
+   *  Without fn the drawing is a different one, and undo ends here. */
+  function rebase(json, fn) {
+    if (!ensureBound()) return false;
+    settlePending();
+    if (json) { state.applying = true; try { state.doc.load(json, 'sync'); } finally { state.applying = false; } }
+    if (fn) {
+      const cur = state.entries[state.index], last = state.rebases[state.rebases.length - 1];
+      const one = last && fn.after && state.entries.every(e => e === cur || e.at < last.n) && fn.after(last.fn);
+      if (one) last.fn = one; else state.rebases.push({ n: ++state.rebased, fn, redo: new Set(state.entries.slice(state.index + 1)) });
+      keepSnap(cur, snapshot());
+      if (state.rebases.length > MAX_REBASES) { // what needs the oldest one cannot be brought up to date any more
+        const first = state.rebases.shift().n, ok = i => state.entries[i] && state.entries[i].at >= first;
+        let lo = state.index, hi = state.index; // the steps around the current one without a gap, so that each undo takes back one step
+        while (ok(lo - 1)) lo--;
+        while (ok(hi + 1)) hi++;
+        const stay = state.entries.slice(lo, hi + 1);
+        for (const e of state.entries) if (!stay.includes(e)) { state.snapChars -= e.snap.length; state.trimmed++; }
+        state.entries = stay;
+        state.index = stay.indexOf(cur);
+        stay[0].base = true;
+      }
+      emitChange();
+    } else resetStack('Drawing from the file');
     markDirty();
     return true;
   }
@@ -399,6 +458,7 @@
       }
       if (projectId() !== p.id) return false; // the project was switched while the thumbnail rendered
       patch.doc = state.doc.toJSON(); // always the latest state (taken after any await)
+      if (PID.Share) patch.share = PID.Share.record(p.id); // what it contains belongs to it (js/share.js)
       const rec = await PID.Store.updateProject(p.id, patch, projectBase(p));
       if (!rec) throw new Error('the browser storage refused the write');
       const cur = project();
@@ -451,6 +511,12 @@
     return state.chain.then(v => v !== false);
   }
 
+  /** The open project is loaded again from the store: what is not saved yet is dropped, or it would replace what is there. */
+  function discard() {
+    for (const k of ['saveTimer', 'retryTimer', 'thumbTimer']) { clearTimeout(state[k]); state[k] = null; }
+    state.dirtyPid = null;
+  }
+
   function setSaveState(s) {
     state.saveState = s;
     renderSaveStatus();
@@ -486,7 +552,7 @@
     if (!state.saveTimer && !state.retryTimer && !state.saving && !state.doc.dirty) return;
     clearTimeout(state.saveTimer); state.saveTimer = null;
     const t = now();
-    PID.Store.updateProject(p.id, { doc: state.doc.toJSON(), updatedAt: t }, projectBase(p)).then(rec => {
+    PID.Store.updateProject(p.id, { doc: state.doc.toJSON(), share: PID.Share && PID.Share.record(p.id), updatedAt: t }, projectBase(p)).then(rec => {
       if (!rec) return;
       clearTimeout(state.retryTimer); state.retryTimer = null;
       state.lastSave = t;
@@ -574,9 +640,9 @@
     state.editsSinceAuto = 0;
     state.autoBusy = true;
     try {
-      const docJSON = state.doc.toJSON();
+      const docJSON = state.doc.toJSON(), seen = PID.Share && PID.Share.seen(p.id);
       const thumb = await makeThumb(docJSON);
-      const rec = await PID.Store.putVersion({ projectId: p.id, name, note: note || '', auto: true, createdAt: t, doc: docJSON, thumb });
+      const rec = await PID.Store.putVersion({ projectId: p.id, name, note: note || '', auto: true, createdAt: t, doc: docJSON, thumb, seen });
       if (rec) {
         await PID.Store.pruneAutoVersions(p.id, PID.Store.limits.autoVersionsPerProject);
         if (!opts.silent) log('version', `Automatic version "${name}"`, { versionId: rec.id, auto: true });
@@ -1016,11 +1082,11 @@
     const p = project();
     settlePending();
     await flush();
-    const docJSON = state.doc.toJSON();
+    const docJSON = state.doc.toJSON(), seen = PID.Share && PID.Share.seen(p.id);
     const thumb = await makeThumb(docJSON);
     const rec = await PID.Store.putVersion({
       projectId: p.id, name: String(name).trim() || nextVersionName(), note: String(note || '').trim(), auto: !!opts.auto,
-      revision: opts.revision || null, createdAt: now(), doc: docJSON, thumb,
+      revision: opts.revision || null, createdAt: now(), by: PID.Share ? PID.Share.userName() : '', doc: docJSON, thumb, seen,
     });
     if (!rec) return null;
     if (!state.versions.some(v => v.id === rec.id)) state.versions.unshift(rec); // so the next default name is right
@@ -1109,7 +1175,8 @@
     }
     settlePending();
     await flush();
-    await createAutoVersion('Before restore', `Automatic backup before restoring "${v.name}"`, { silent: true });
+    let rev;
+    do { rev = state.doc.rev; await createAutoVersion('Before restore', `Automatic backup before restoring "${v.name}"`, { silent: true }); } while (state.doc && state.doc.rev !== rev); // eslint-disable-line no-await-in-loop -- again when a change has come in from the file meanwhile
     state.loadLabel = `Restore "${v.name}"`;
     try { state.doc.load(v.doc, 'restore'); } finally { state.loadLabel = null; }
     log('restore', `Restored version "${v.name}"`, { versionId: v.id, versionName: v.name });
@@ -1126,6 +1193,7 @@
     }
     const done = await PID.Store.deleteVersion(id);
     if (done) {
+      if (PID.Share) PID.Share.versionGone(v);
       state.versions = state.versions.filter(x => x.id !== id);
       renderVersions();
       log('version', `Deleted version "${v.name}"`, { versionId: id });
@@ -1151,7 +1219,7 @@
       if (note !== undefined) patch.note = String(note || '').trim();
     }
     if (patch.name === v.name && (patch.note === undefined || patch.note === (v.note || ''))) return v;
-    const rec = await PID.Store.updateVersion(id, patch);
+    const rec = await PID.Store.updateVersion(id, Object.assign(patch, { edited: now() }));
     if (rec) {
       state.versions = state.versions.map(x => (x.id === id ? rec : x));
       renderVersions();
@@ -1594,8 +1662,7 @@
     h.undoList.innerHTML = '';
     h.undoList.appendChild(frag);
     const notes = [];
-    if (!steps) notes.push('No changes yet in this session.');
-    else notes.push('This session only · click a step to return to it.');
+    if (steps) notes.push('This session only · click a step to return to it.'); else if (!state.trimmed) notes.push('No changes yet in this session.');
     if (state.trimmed) notes.push(`${plural(state.trimmed, 'older step')} dropped to save memory.`);
     h.undoFoot.textContent = notes.join(' ');
     const cur = h.undoList.querySelector('.hx-entry.current');
@@ -1946,12 +2013,12 @@
     MAX_ENTRIES, AUTO_VERSION_INTERVAL, SAVE_DELAY, THUMB_INTERVAL,
     init,
     bind,
-    undo, redo, canUndo, canRedo, entries, jumpTo,
+    undo, redo, canUndo, canRedo, entries, jumpTo, rebase,
     /** Reset the undo stack to the current document state (base entry `label`). */
     reset: label => resetStack(label),
     /** Label for the base entry of the next 'open' load (e.g. 'New project'). */
     setBaseLabel: label => { state.baseLabel = label || null; },
-    flush,
+    flush, discard,
     save,
     log,
     /** Run fn() with commits not creating 'edit' activity records (the caller logs its own record). */

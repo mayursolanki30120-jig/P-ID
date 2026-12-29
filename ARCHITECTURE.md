@@ -1122,11 +1122,30 @@ place and `migrate()` runs the chain before normalising. Raising `SCHEMA` needs 
 newer schema opens as well as possible, keeps unknown keys, and gets `meta.newerSchema`; File ▸ Import warns about it.
 Optional feature data keeps using `Model.migrateHooks` (no schema bump).
 
-### 17.3 `PID.FileLink` (js/filelink.js)
+### 17.3 `PID.FileLink` (js/filelink.js) and `PID.Folder` (js/folder.js)
 Save to file / Open file with the File System Access API. The link (project id → `FileSystemFileHandle`) is kept in the
-separate IndexedDB database `pid-filelinks`. On `doc:commit` the current drawing is written to the file after 1.2 s in
-the normal project-file format (no versions or activity). Without write permission it pauses and offers Reconnect.
-Bus: `filelink:change` {state: 'none' | 'active' | 'paused', fileName, projectId}, `filelink:written`.
+separate IndexedDB database `pid-filelinks`: `{projectId, handle, name, path?}`; `path` = its place in the projects folder,
+`{off: true}` without a handle = the user has stopped saving this project. Every change (commit, undo, restore, new name,
+saved version) is written 1.2 s later, at most every 3 s, in the normal project-file format; the versions in it are
+differences (17.11). Before a write, every 5 s and on focus the file's time and size are compared with the last known ones;
+a changed file goes through `PID.Share.take` first. That waits (`busy`) while something is half done, a window, menu or list is
+open or a field has just been clicked. A line that is being drawn goes on after a change, and windows that show the drawing
+anew after every change (`UI.modal({live: true})`: edit table, documents) stay open. A field left alone for a minute is entered
+and gets the focus back. `finish()` (another project is opened, or this one is deleted) waits for nothing and asks nobody: what
+needs an answer stays in the browser until the project is open again. After `close()` the beginning of the file is read again
+to see whether the own state is in it. State 'paused' (`WHY`): no permission, not decided, damaged, another project, newer app, gone, folder; the save
+indicator says "File not up to date", and a click on it does what the button of the message does.
+Bus: `filelink:change` {state: 'none' | 'active' | 'paused', fileName, projectId}, `filelink:written`, `filelink:progress`.
+
+`PID.Folder` keeps the handle of one folder (key `*folder` in the same database). A project without a link gets a file there
+with its first change (`adopt`); one that has a file there already (same `shareId`) takes that. When the names differ and the
+project has not read or written that file itself (`mine`), the user is asked first: two plants made from one standard file have
+the same origin. A file in the folder is opened
+through the folder's handle, so one permission is enough for all. `list()` reads only the beginning of each `.pid.json` (two
+levels of subfolders) and gives the files with something that this browser does not have, among them the copies that a cloud
+folder makes when two computers were offline. A renamed file is found again by its `shareId`.
+Tests: `filelink.spec`, `folder.spec` (a folder shared by two browser contexts, and real handles from the browser's own file
+system).
 
 ### 17.4 `PID.Health` (js/health.js)
 Persistent-storage request, a warning above 80 % of the quota, and a backup reminder (projects changed since the last
@@ -1210,6 +1229,37 @@ Tests: `grid-lib` (unit), `grid.spec` (browser).
   unpacked data; documents with a DTD are refused. `Zip.read` has `only` and `max` for this and stops at the declared size.
 - Applying goes through `GridLib.plan` and `Grid.apply`, as in the edit table.
 Tests: `excel-lib` (unit), `excel.spec` (browser).
+
+### 17.11 Shared projects (`js/merge-lines.js`, `js/merge-lib.js`, `js/share-lib.js`, `js/share.js`)
+- A *state* is the drawing as it was written to a file: `{id, seen, doc}`. Its id is `<session>.<n>` (one session per tab), and
+  `seen = {session: highest n}` says which states it contains. The project record holds `share {id, seen, file, gone}`, always
+  stored in one step with the drawing. Store meta `share.<project id>` is the memory of states read and written (differences,
+  up to 600 states or 8 MB).
+- File: `project.shareId` (the same in all copies of a project) and `sync {v, id, seen, by, at}` before `doc`; after it `versions`
+  (each as the difference from its neighbour), `gone` (keys of deleted versions) and `past` (the states before this one).
+  Exported files and backups carry the same, so they can come back. A file from an older app gets its identity from its content.
+- `Share.take` → `ShareLib.plan`: 'known' | 'old' (an earlier state was put back) | 'same' | 'merge' | 'apart'. The base is the
+  newest state that both contain; when both have combined the same states separately, `MergeLib.common` combines the bases, and
+  what was in conflict stays open in it. 'old' and 'apart' ask which drawing stays; the other one becomes a version.
+- `MergeLib.merge(base, mine, theirs, choose)`: per field. Fields that only make sense together count as one (`GROUPS`,
+  `INNER`: route, position, design pressure and temperature …); lists with an id / key / code / rev by element, notes line by
+  line, line numbers by their parts. A deletion never wins over a change, nor over a new line connected to the item, without
+  being chosen. `notes` names tags, loops,
+  line and drawing numbers that both sides have given at the same time. Not merged: the open sheet, view settings, time stamps.
+- Lines (`PID.MergeLines`): a valve cuts a line into two items, deleting it joins them, and Reverse turns one round. So before
+  anything is compared, the same cuts, joins and directions are brought into all three versions (`straight`, `cut`, `join`), and
+  afterwards every piece is hung where it belongs. A size or a route changed on one computer then meets the valve put in on
+  another. Ends that a merge pulls off a nozzle or a branch are led there by the editor's own routing (`Pipes.follow`,
+  `Pipes.followTee`; `heal`), also on sheets that are not open.
+- `MergeLib.clean` brings closed sheets to the form open ones have; both sides of every comparison go through it.
+- `History.rebase(json, fn)` keeps what came in for the undo steps before it; a step is brought up to date when somebody goes
+  there, so undo takes back only what was done here. An item that somebody else has worked on since then stays, whole
+  (`fn.stays`, a message says so).
+- Restore with "Replace same projects" and import never replace anything before the new project is stored.
+- Not in a linked file: the activity log, automatic versions and pictures for tracing.
+Tests: `merge-lib`, `merge-lines` (the app's own editing functions on random drawings) and `share-lib` (computers with bad
+networks, crashes and copies) as unit tests;
+`share.spec`, `share-cases.spec` (several browser contexts with one file).
 
 ## 18. Piping classes (`js/specs-lib.js`, `js/specs.js`)
 

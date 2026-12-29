@@ -71,6 +71,7 @@
     function refresh(fresh) {
       const d = appDoc();
       if (!d) { dlg.close(); return; }
+      const on = r => rows[r] && rows[r].id, at = [on(sel.r), on(sel.r1)]; // the selection stays on its lines
       tbl = L.table(context(d), view);
       cols = tbl.columns;
       const all = sorted && !fresh ? tbl.rows : sorted ? L.sort(tbl.rows, sorted.key, sorted.dir) : tbl.rows;
@@ -81,6 +82,8 @@
         for (const id of order) { if (by.has(id)) out.push(by.get(id)); else { const i = extra.findIndex(r => r.items.some(x => (gone.get(id) || []).includes(x.id))); if (i >= 0) out.push(extra.splice(i, 1)[0]); } }
         rows = out.concat(extra);
         order = rows.map(r => r.id);
+        const row = (id, i) => { const k = order.indexOf(id); return k < 0 ? i : k; };
+        sel.r = row(at[0], sel.r); sel.r1 = row(at[1], sel.r1);
       }
       gone = new Map(rows.map(r => [r.id, r.items.map(x => x.id)]));
       sel.r = PID.clamp(sel.r, 0, Math.max(0, rows.length - 1)); sel.r1 = PID.clamp(sel.r1, 0, Math.max(0, rows.length - 1));
@@ -339,7 +342,7 @@
       if (it && it.type === 'component') view = L.viewOf(d0.symbolDef(it));
     }
     dlg = UI.modal({
-      title: 'Edit table', width: 1500, className: 'grid-modal', closeOnBackdrop: false,
+      title: 'Edit table', live: true, width: 1500, className: 'grid-modal', closeOnBackdrop: false,
       body: [
         el('div', { class: 'grid-bar' }, tabs, search, el('span', { class: 'spacer' }), undoB, redoB, downB, showB),
         box,

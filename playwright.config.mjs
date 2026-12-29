@@ -6,7 +6,7 @@ const channel = process.env.CI ? undefined : (process.env.PW_CHANNEL || 'msedge'
 
 export default defineConfig({
   testDir: 'tests/e2e',
-  timeout: 60_000,
+  timeout: 120_000, // a test needs 10 to 40 seconds; the rest is for a computer that is busy
   expect: { timeout: 15_000 },
   fullyParallel: true,
   retries: process.env.CI ? 1 : 0,

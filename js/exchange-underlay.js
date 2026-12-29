@@ -548,7 +548,7 @@
     if (ed && ed.registerTool) ed.registerTool('underlay', Tool);
     const sync = () => { if (projectId() !== st.projectId) load(); else render(); };
     bus.on('project:opened', () => load());
-    bus.on('doc:loaded', () => { closePanel(); sync(); });
+    bus.on('doc:loaded', e => { if (!e || e.reason !== 'sync') closePanel(); sync(); });
     bus.on('view:change', () => { if (st.adjusting) drawHandles(); });
     bus.on('tool:change', e => { if ((e && e.name) !== 'underlay' && st.adjusting) { st.adjusting = false; render(); } });
     bus.on('app:ready', () => sync());

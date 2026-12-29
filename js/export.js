@@ -606,18 +606,27 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
     const payload = {
       format: FORMAT, version: FORMAT_VERSION, app: PID.version || '1.0.0', exportedAt: new Date().toISOString(),
       project: { name: meta.name, description: meta.description || '', createdAt: meta.createdAt || null, updatedAt: meta.updatedAt || null },
+      sync: null, // which state it is (js/share.js); before the drawing, so that the beginning of the file tells
       doc: docJSON,
     };
     if (choice.versions && versionList.length) {
       const full = await Promise.all(versionList.map(v => S.getVersion(v.id).catch(() => null)));
       payload.versions = full.filter(v => v && v.doc).map(v => ({
-        name: v.name, note: v.note || '', createdAt: v.createdAt, auto: !!v.auto, revision: v.revision || null, doc: v.doc,
+        key: v.local ? undefined : v.key || v.id, edited: v.edited || 0, by: v.by || '', name: v.name, note: v.note || '', createdAt: v.createdAt, auto: !!v.auto, revision: v.revision || null, doc: v.doc,
         thumb: typeof v.thumb === 'string' && v.thumb.length < 400000 ? v.thumb : '',
       }));
     }
     if (choice.activity && activityCount) {
       const list = (await S.listActivity(pid, { limit: 100000 })) || [];
       payload.activity = list.map(r => ({ time: r.time, kind: r.kind, text: r.text, data: r.data || {} }));
+    }
+    if (PID.Underlay && pid && PID.Underlay.getProjectData) { // pictures under the sheets for tracing
+      const ul = await PID.Underlay.getProjectData(pid);
+      if (ul && ul.sheets && Object.keys(ul.sheets).length) payload.underlay = ul;
+    }
+    if (pid && storeOk && PID.Share) { // changes made to the copy can come back (js/share.js)
+      if (project() && project().id === pid) payload.doc = doc().toJSON(); // as it is now: the questions above took a while
+      await PID.Share.stamp(pid, payload, { share: rec && rec.share });
     }
     let text = JSON.stringify(payload, null, 2);
     if (text.length > 2e6) text = JSON.stringify(payload); // keep big files compact
@@ -631,6 +640,8 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
     return true;
   }
 
+  /** A time in a file, or null when it cannot be one: nothing in a file is from tomorrow. */
+  const timeOf = v => { const n = +v; return n > 0 && n < Date.now() ? n : null; };
   /** Understand an imported file: project file, Projects' fallback format, a version/project record or a bare doc.
    *  Returns {doc, name, description, createdAt, versions, activity, dropped, warning} or {error}. */
   function parseImport(data, fileName) {
@@ -639,7 +650,7 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
     if ((data.format === FORMAT || data.format === 'pid-designer') && isObj(data.doc)) {
       docJSON = data.doc;
       meta = isObj(data.project) ? data.project : {};
-      versions = Array.isArray(data.versions) ? data.versions : [];
+      try { versions = PID.Share ? PID.Share.versionsOf(data) : Array.isArray(data.versions) ? data.versions : []; } catch (e) { /* the drawing is damaged: said below */ }
       activity = Array.isArray(data.activity) ? data.activity : [];
       if (data.format === FORMAT && +data.version > FORMAT_VERSION) warning = 'This file was written by a newer version of P&ID Designer; some details may be lost.';
     } else if (Array.isArray(data.items)) {
@@ -660,16 +671,19 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
       if (!isObj(v) || !isObj(v.doc) || !Array.isArray(v.doc.items)) continue; // it would come in as an empty drawing
       try {
         cleanVersions.push({
-          name: String(v.name || 'Version'), note: String(v.note || ''), createdAt: +v.createdAt || Date.now(), auto: !!v.auto,
+          key: typeof v.key === 'string' && v.key.length < 60 ? v.key : undefined, edited: +v.edited || 0, by: String(v.by || ''),
+          name: String(v.name || 'Version'), note: String(v.note || ''), createdAt: timeOf(v.createdAt) || Date.now(), auto: !!v.auto,
           revision: isObj(v.revision) ? v.revision : null, doc: norm(v.doc), thumb: typeof v.thumb === 'string' ? v.thumb : '',
         });
       } catch (e) { /* skip a damaged version */ }
     }
+    const lost = (docJSON !== data && Array.isArray(data.versions) ? data.versions.length : 0) - cleanVersions.length;
+    if (lost > 0) warning = `${warning ? `${warning} ` : ''}${plural(lost, 'saved version')} in this file could not be read and ${lost === 1 ? 'was' : 'were'} left out.`;
     return {
       doc: main,
       name: String(meta.name || stem || tbName(main) || 'Imported project').trim().slice(0, 160) || 'Imported project',
       description: String(meta.description || ''),
-      createdAt: +meta.createdAt || null,
+      createdAt: timeOf(meta.createdAt),
       versions: cleanVersions,
       activity: activity.filter(r => isObj(r) && r.kind),
       dropped: Math.max(0, total(docJSON) - total(main)),
@@ -684,8 +698,11 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
     return n && !/^untitled project$/i.test(n) ? n : '';
   }
 
-  /** Pick (or take) a project file and import it as a NEW project. Resolves the project record or null. */
-  async function importProject(src) {
+  /** Pick (or take) a project file and import it as a NEW project. Resolves the project record or null.
+   *  opts.ask: when the project is here already, the changes in the file may go into it instead. opts.own: it becomes a project
+   *  of its own (else it does only when it is here already). opts.keepName: as it is in the file, also when there is another
+   *  project of that name: other computers use the file too. */
+  async function importProject(src, opts = {}) {
     let file = typeof Blob !== 'undefined' && src instanceof Blob ? src : null;
     let data = isObj(src) && !file ? src : null;
     if (!file && !data) {
@@ -699,7 +716,20 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
     const parsed = parseImport(data, fileName);
     if (parsed.error) { toast(parsed.error, 'error', { timeout: 6000 }); return null; }
     try {
-      return await importParsed(parsed, fileName);
+      const share = PID.Share && isObj(data.doc) ? PID.Share : null, have = share && !opts.own ? await share.projectOf(data) : null;
+      if (have && opts.ask) {
+        const link = PID.FileLink ? await PID.FileLink.linkOf(have.id) : null, c = await share.known(fileName || 'The file', have, link && link.name);
+        if (!c || (c === 'take' && !(await PID.Projects.open(have.id)))) return null;
+        if (c === 'take') { await share.mergeFile(file || { name: 'the file' }, data); return PID.Projects.current(); }
+      }
+      // it is not here, but it is in the projects folder, and there it would get the same file
+      const twin = share && !have && opts.ask && PID.Folder ? await PID.Folder.find(String((isObj(data.project) && data.project.shareId) || ''), parsed.name) : null, t = twin && await share.known(fileName || 'The file', null, twin.name);
+      if (twin && !t) return null;
+      // a project that is here already is not the same one twice: what comes in becomes a project of its own
+      const own = opts.own || !!have || t === 'own', ident = share ? share.identity(data, own) : null;
+      const rec = await importParsed(parsed, fileName, ident, opts.keepName || !!(ident && !own && isObj(data.project) && data.project.shareId));
+      if (rec && isObj(data.underlay) && PID.Underlay && PID.Underlay.setProjectData) { try { await PID.Underlay.setProjectData(rec.id, data.underlay); } catch (e) { /* the drawing is there */ } }
+      return rec;
     } catch (e) {
       console.error('[PID.Export] import failed:', e);
       toast('The project could not be imported.', 'error');
@@ -707,7 +737,7 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
     }
   }
 
-  async function importParsed(p, fileName) {
+  async function importParsed(p, fileName, ident, keepName) {
     const S = PID.Store, P = PID.Projects;
     const canStore = S && S.backend && typeof S.putProject === 'function' && P && typeof P.open === 'function';
     if (!canStore) {
@@ -721,11 +751,12 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
     }
     const t = Date.now();
     let name = p.name;
-    if (typeof P.uniqueName === 'function') { try { name = await P.uniqueName(p.name); } catch (e) { name = p.name; } }
+    if (!keepName && typeof P.uniqueName === 'function') { try { name = await P.uniqueName(p.name); } catch (e) { name = p.name; } }
     let thumb = '';
     if (PID.History && typeof PID.History.makeThumb === 'function') { try { thumb = await PID.History.makeThumb(p.doc); } catch (e) { thumb = ''; } }
     const id = PID.uid('prj');
-    const rec = await S.putProject({ id, name, description: p.description, createdAt: p.createdAt || t, updatedAt: t, thumb, doc: p.doc });
+    const rec = await S.putProject({ id, name, description: p.description, createdAt: p.createdAt || t, updatedAt: t, thumb, doc: p.doc, share: ident ? ident.share : null });
+    if (rec && ident && ident.states.length) await PID.Share.remember(id, ident.states);
     if (!rec) { toast('The project could not be stored (browser storage error).', 'error'); return null; }
     let nv = 0;
     for (const v of p.versions) {
@@ -739,7 +770,7 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
       for (let i = 0; i < list.length; i += 25) {
         // eslint-disable-next-line no-await-in-loop
         const done = await Promise.all(list.slice(i, i + 25).map(r => S.updateActivity({
-          id: PID.uid('a'), projectId: id, time: +r.time || t, kind: String(r.kind), text: String(r.text || ''), data: isObj(r.data) ? r.data : {},
+          id: PID.uid('a'), projectId: id, time: timeOf(r.time) || t, kind: String(r.kind), text: String(r.text || ''), data: isObj(r.data) ? r.data : {},
         }).catch(() => null)));
         na += done.filter(Boolean).length;
       }
@@ -750,6 +781,7 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
     toast(`Imported "${name}"${extra ? ` with ${extra}` : ''}`, 'success', { timeout: 4000 });
     if (p.dropped) toast(`${plural(p.dropped, 'damaged item')} could not be imported.`, 'warn', { timeout: 6000 });
     if (p.warning) toast(p.warning, 'warn', { timeout: 7000 });
+    if (nv < p.versions.length) toast(`${plural(p.versions.length - nv, 'saved version')} of "${name}" could not be stored: this browser has no room left.`, 'warn', { timeout: 0 });
     return rec;
   }
 
@@ -1337,7 +1369,7 @@ svg { display: block; width: ${f(wmm, 2)}mm; height: ${f(Math.max(1, hmm - 0.3),
     C.register('file.exportSVG', { label: 'Export SVG drawing', icon: 'image', group: 'file', shortcut: 'Ctrl+Shift+E', enabled: hasDoc, run: () => exportSVG() });
     C.register('file.exportPNG', { label: 'Export PNG image…', icon: 'image', group: 'file', enabled: hasDoc, run: a => exportPNG(a) });
     C.register('file.exportJSON', { label: 'Export project file…', icon: 'file-text', group: 'file', shortcut: 'Ctrl+E', enabled: hasDoc, run: a => exportProject(a) });
-    C.register('file.importJSON', { label: 'Import project…', icon: 'upload', group: 'file', run: a => importProject(a) });
+    C.register('file.importJSON', { label: 'Import project…', icon: 'upload', group: 'file', run: a => importProject(a, { ask: true }) });
     C.register('file.print', { label: 'Print / Save as PDF…', icon: 'printer', group: 'file', shortcut: 'Ctrl+P', enabled: hasDoc, run: () => print() });
     C.register('file.reports', { label: 'Reports…', icon: 'table', group: 'file', enabled: hasDoc, run: a => reports(isObj(a) ? a.tab : a) });
   }

@@ -918,7 +918,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
     injectCSS();
     const root = el('div', { class: 'dx-root' });
     ui.modal = UI.modal({
-      title: 'Engineering documents', body: root, width: 'calc(100vw - 32px)', className: 'modal-full dx-modal',
+      title: 'Engineering documents', live: true, body: root, width: 'calc(100vw - 32px)', className: 'modal-full dx-modal',
       onClose: () => { if (ui.editing) finishEdit(true); ui.modal = null; ui.root = null; saveUI(); },
     });
     ui.root = root;
@@ -1479,7 +1479,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
     injectCSS();
     registerCommands();
     bus.on('doc:change', () => schedule());
-    bus.on('doc:loaded', () => { if (ui.editing) { ui.editing = null; } schedule(); });
+    bus.on('doc:loaded', e => { if (ui.editing && !(e && e.reason === 'sync')) ui.editing = null; schedule(); });
     bus.on('theme:change', () => schedule());
     return true;
   }

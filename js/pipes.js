@@ -659,6 +659,23 @@
     T.pts = [[clean(tp.x), clean(tp.y)]];
   }
 
+  /** Changes of somebody else came in while a line is being drawn (js/share.js): it goes on, from where its start is now. */
+  function keepStart(d) {
+    const c = T.start && T.start.conn, at = T.pts[0], port = c && portOf(d, c);
+    if (!c) return;
+    if (port) {
+      const to = [clean(port.x), clean(port.y)], n = T.pts.length;
+      T.start = { kind: 'port', x: port.x, y: port.y, dir: port.dir || 'any', box: compBox(d, c.item), conn: c };
+      if (samePt(to, at)) return;
+      T.pts = n > 1 ? merge([to, [to[0], at[1]], at].concat(T.pts.slice(1))) : [to];
+      T.steps = T.steps.map(k => Math.max(1, k + T.pts.length - n));
+      return;
+    }
+    const on = p => p && p.type === 'pipe' && p.points.length > 1 && nearestOn(p.points, at).d < 0.6;
+    const host = isTee(c) && (on(d.get(c.item)) ? d.get(c.item) : d.pipes().find(on)); // the line it branches off may have been cut
+    T.start = host ? Object.assign({}, T.start, { conn: teeConn(host.id) }) : { kind: 'free', x: at[0], y: at[1] };
+  }
+
   /** Where the cursor snaps while drawing (never back onto the start port). */
   function toolSnap(world, alt) {
     const skip = drawing() && T.start && T.start.kind === 'port' ? T.start.conn : null;
@@ -1552,6 +1569,26 @@
     return end ? q.reverse() : q;
   }
 
+  /** The points of line p, which ran along `base`, when the component at its start (atA) and / or at its end (atB) has moved. Also
+   *  used for a drawing that is not open (js/merge-lib.js): d = {get, components, pipes, symbolDef, settings}. */
+  function follow(d, p, base, atA, atB) {
+    if (atA && atB) {
+      // both ends on moved components: a pure translation keeps the shape
+      const pa = portOf(d, p.from), pb = portOf(d, p.to);
+      const n = base.length;
+      if (pa && pb) {
+        const da = [pa.x - base[0][0], pa.y - base[0][1]], db = [pb.x - base[n - 1][0], pb.y - base[n - 1][1]];
+        if (samePt(da, db) && endLeaves(base, 0, pa.dir) && endLeaves(base, 1, pb.dir)) {
+          return base.map(q => [clean(q[0] + da[0]), clean(q[1] + da[1])]);
+        }
+      }
+    }
+    let pts = base.map(cp);
+    if (atA) pts = followEnd(d, p, pts, 0);
+    if (atB) pts = followEnd(d, p, pts, 1);
+    return tidy(pts);
+  }
+
   /** Update every pipe connected to the components `ids` so its ends stay on their ports.
    *  opts: {skip|exclude: Set|Array of pipe ids the caller moves itself}. No commit. */
   function followComponents(ids, opts = {}) {
@@ -1567,26 +1604,8 @@
       let atB = !!(p.to && !isTee(p.to) && moved.has(p.to.item));
       if (!atA && !atB) continue;
       const c = followBase(d, p, atA, atB);
-      const base = c.base;
       [atA, atB] = c.ends; // the other end as well when it moved earlier in this step
-      let pts = null;
-      if (atA && atB) {
-        // both ends on moved components: a pure translation keeps the shape
-        const pa = portOf(d, p.from), pb = portOf(d, p.to);
-        const n = base.length;
-        if (pa && pb) {
-          const da = [pa.x - base[0][0], pa.y - base[0][1]], db = [pb.x - base[n - 1][0], pb.y - base[n - 1][1]];
-          if (samePt(da, db) && endLeaves(base, 0, pa.dir) && endLeaves(base, 1, pb.dir)) {
-            pts = base.map(q => [clean(q[0] + da[0]), clean(q[1] + da[1])]);
-          }
-        }
-      }
-      if (!pts) {
-        pts = base.map(cp);
-        if (atA) pts = followEnd(d, p, pts, 0);
-        if (atB) pts = followEnd(d, p, pts, 1);
-        pts = tidy(pts);
-      }
+      const pts = follow(d, p, c.base, atA, atB);
       if (pts.length < 2) continue;
       c.out = ptsKey(pts);
       if (ptsKey(p.points) !== c.out) patches.push({ id: p.id, patch: { points: pts } });
@@ -1614,6 +1633,24 @@
     teeMute++;
     try { return fn(); } finally { teeMute--; }
   }
+  /** The points of branch q when the line at its end (0|1) runs somewhere else now, or null when it is still on it. */
+  function followTee(d, q, cur, end) {
+    const main = d.get((end ? q.to : q.from).item);
+    const idx = end ? cur.length - 1 : 0;
+    const near = nearestOn(main.points, cur[idx]);
+    if (near.d <= 1e-3) return null;
+    const P = [clean(near.x), clean(near.y)];
+    let o = end ? cur.slice().reverse() : cur.slice();
+    const tdir = teeDir(d, main.id, P, o[1]);
+    const farConn = end ? q.from : q.to;
+    const adj = adjustEnd(o, P, isDir(tdir) ? tdir : 'any', !farConn, farDirOf(d, farConn, o));
+    if (adj) o = adj;
+    else {
+      const farInfo = farConn ? endInfo(d, { from: farConn, to: null }, 0, o.slice().reverse()) : null;
+      o = rerouteEnd(d, o, P, tdir, null, farInfo, gridOf(d));
+    }
+    return end ? o.reverse() : o;
+  }
   function syncTees(d, changedIds) {
     if (teeDepth > 4) return;
     const changed = toSet(changedIds);
@@ -1626,21 +1663,7 @@
         if (!isTee(c) || !changed.has(c.item) || c.item === q.id) continue;
         const main = d.get(c.item);
         if (!main || main.type !== 'pipe' || main.points.length < 2) continue;
-        const cur = pts || q.points.map(cp);
-        const idx = end ? cur.length - 1 : 0;
-        const near = nearestOn(main.points, cur[idx]);
-        if (near.d <= 1e-3) continue;
-        const P = [clean(near.x), clean(near.y)];
-        let o = end ? cur.slice().reverse() : cur.slice();
-        const tdir = teeDir(d, main.id, P, o[1]);
-        const farConn = end ? q.from : q.to;
-        const adj = adjustEnd(o, P, isDir(tdir) ? tdir : 'any', !farConn, farDirOf(d, farConn, o));
-        if (adj) o = adj;
-        else {
-          const farInfo = farConn ? endInfo(d, { from: farConn, to: null }, 0, o.slice().reverse()) : null;
-          o = rerouteEnd(d, o, P, tdir, null, farInfo, gridOf(d));
-        }
-        pts = end ? o.reverse() : o;
+        pts = followTee(d, q, pts || q.points.map(cp), end) || pts;
       }
       if (pts) {
         pts = tidy(pts);
@@ -1970,7 +1993,7 @@
     scheduleHandleCheck();
     if (e.kind === 'reset') {
       followCache.clear();
-      if (T.active && drawing()) { resetDrawing(); update(); }
+      if (T.active && drawing()) { if (e.reason === 'sync') keepStart(docBound); else resetDrawing(); update(); }
       if (T.active) scheduleStaticPorts();
       return;
     }
@@ -2041,6 +2064,7 @@
 
     drawHandles, beginHandleDrag, onDblClick,
     followComponents, withBranches,
+    follow, followTee,               // for a drawing that is not open (js/merge-lib.js)
     findInlineTarget, insertInline, highlightTarget,
     beforeDelete,
     reverse, reroute, straighten,

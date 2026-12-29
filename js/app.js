@@ -233,7 +233,9 @@
     ['3D walkthrough', 'Walk3D', 'Preparing the 3D walkthrough…'],  // js/walk3d.js: walk, measure, clash check, plot plan
     ['3D tour', 'Tour3D', 'Preparing the 3D tour…'],  // js/tour3d.js: Tour tab (camera fly-through) + movie recording
     ['AI tools', 'AIPlus', 'Preparing templates, voice and image input…'],  // js/ai/templates|explain|vision|voice.js
+    ['Shared projects', 'Share', 'Loading shared projects…'],  // js/share.js, js/merge-lib.js, js/merge-lines.js: one project on several computers
     ['Save to file', 'FileLink', 'Reconnecting linked files…'],  // js/filelink.js: File ▸ Save to file / Open file
+    ['Projects folder', 'Folder', 'Looking for the projects folder…'],  // js/folder.js: all projects as files in one folder
     ['Storage health', 'Health', 'Checking storage…'],  // js/health.js: persistent storage, full-storage warning, backup reminder
     ['Guided tour', 'Guide', 'Preparing the guided tour…'],  // js/guide.js: help.tour
   ];
@@ -513,6 +515,8 @@
         ...(C.has('file.saveToFile') ? [  // js/filelink.js
           cmd('file.saveToFile', 'Save to file…', 'save'),
           cmd('file.openFile', 'Open file…', 'folder-open'),
+          cmd('file.share', 'Shared file…', 'git-branch'),
+          cmd('file.folder', 'Projects folder…', 'folder'),  // js/folder.js
           ...(PID.FileLink && PID.FileLink.status().state === 'paused' ? [cmd('file.reconnectFile', 'Reconnect to saved file', 'refresh')] : []),
           ...(PID.FileLink && PID.FileLink.status().projectId ? [cmd('file.unlinkFile', 'Stop saving to file', 'unlink')] : []),
         ] : []),
@@ -1305,13 +1309,17 @@
     if (hs && hs.state === 'error') {
       return { kind: 'error', text: 'Save failed — retrying', short: 'Not saved', tip: 'Saving to browser storage failed. It is retried automatically — click to retry now.' };
     }
+    const file = PID.FileLink && PID.FileLink.status ? PID.FileLink.status() : { state: 'none' };
+    if (file.state === 'paused') return { kind: 'error', text: 'File not up to date', short: 'File not up to date', tip: `${file.why} Click to put it right.`, fix: () => PID.FileLink.repair() };
     if (historyPending() || (hs && (hs.state === 'saving' || hs.state === 'pending'))) {
       return { kind: 'saving', text: 'Saving…', short: 'Saving…', tip: 'Saving your changes in this browser' };
     }
+    if (file.state === 'active' && file.error) return { kind: 'error', text: 'File not up to date', short: 'File not up to date', tip: `${file.text} Your changes are saved in this browser. Click to try it now.`, fix: () => PID.FileLink.writeNow() };
+    if (file.state === 'active' && PID.FileLink.pending()) return { kind: 'saving', text: 'Saving to file…', short: 'Saving…', tip: `Your changes are saved in this browser and are being written to "${file.fileName}"` };
     if (state.lastSaved) {
       return {
         kind: 'saved', text: `Saved ${hhmm(state.lastSaved)}`, short: 'Saved',
-        tip: `All changes are saved in this browser (${BACKENDS[backend] || backend || 'local storage'}) — ${PID.fmtDate(state.lastSaved)}`,
+        tip: `All changes are saved in this browser (${BACKENDS[backend] || backend || 'local storage'})${file.state === 'active' ? ` and in "${file.fileName}"` : ''} — ${PID.fmtDate(state.lastSaved)}`,
       };
     }
     return { kind: 'idle', text: '', short: '', tip: '' };
@@ -1320,6 +1328,7 @@
   function refreshSave() {
     const info = saveInfo();
     state.saveKind = info.kind;
+    state.saveFix = info.fix || null;
     for (const [sel, label] of [['#status-save', info.text], ['#save-status', info.short]]) {
       const el = $(sel);
       if (!el) continue;
@@ -1333,6 +1342,7 @@
   }
   /** Clicking the save state retries a failed save right away. */
   function onSaveStatusClick() {
+    if (state.saveFix) { state.saveFix(); return; }
     if (state.saveKind !== 'error') return;
     const H = PID.History;
     if (H && typeof H.flush === 'function') {
@@ -1400,6 +1410,7 @@
       refreshProjectTitle(); refreshSave(); refreshCounts(); scheduleRefresh();
     });
     bus.on('project:renamed', () => { refreshProjectTitle(); scheduleRefresh(); });
+    for (const e of ['filelink:change', 'filelink:progress']) bus.on(e, () => refreshSave());
     bus.on('versions:change', () => scheduleRefresh());
     bus.on('library:change', () => scheduleRefresh());
     bus.on('designer:open', () => scheduleRefresh());
@@ -1702,9 +1713,11 @@
   const scheduleRefresh = perFrame(() => { if (state.ready || tb.el) refreshAll(); });
 
   window.addEventListener('beforeunload', e => {
-    if (!historyPending()) return;
+    const file = !!(PID.FileLink && PID.FileLink.pending && PID.FileLink.pending());
+    if (!historyPending() && !file) return;
     const H = PID.History;
     if (H && typeof H.flush === 'function') safe(() => H.flush());
+    if (file) safe(() => { PID.FileLink.writeNow(); });
     e.preventDefault();
     e.returnValue = '';
   });
