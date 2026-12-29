@@ -364,6 +364,7 @@
       '-',
       cmd('exchange.importDEXPI', 'DEXPI / Proteus XML…', 'xml'),
       cmd('excel.import', 'Excel table (.xlsx)…', 'table'), // js/excel.js
+      cmd('share.mergeFile', 'Changes from a copy of this project…', 'git-branch'), // js/share.js
     ];
     if (PID.Underlay) items.push(cmd('underlay.import', 'Underlay to trace (SVG / PNG / JPG)…', 'trace'));
     items.push('-', cmd('exchange.restore', 'Restore backup (.zip)…', 'archive'));
@@ -712,14 +713,18 @@
         format: 'pid-designer-project', version: (PID.Export && PID.Export.FORMAT_VERSION) || 1, app: PID.version || '1.0.0',
         exportedAt: new Date().toISOString(),
         project: { id: rec.id, name: rec.name, description: rec.description || '', createdAt: rec.createdAt || null, updatedAt: rec.updatedAt || null, thumb: typeof rec.thumb === 'string' && rec.thumb.length < 400000 ? rec.thumb : '' },
+        sync: null,
         doc: rec.doc,
       };
+      // restored on another computer it is still the same project, and can take the changes in a shared file (js/share.js)
+      if (project() && project().id === rec.id) entry.doc = PID.app.doc.toJSON();
+      if (PID.Share) await PID.Share.stamp(rec.id, entry, { share: rec.share }); // eslint-disable-line no-await-in-loop
       if (opts.versions !== false) {
         // eslint-disable-next-line no-await-in-loop
         const vs = (await S.listVersions(rec.id)) || [];
         // eslint-disable-next-line no-await-in-loop
         const full = await Promise.all(vs.map(v => S.getVersion(v.id).catch(() => null)));
-        entry.versions = full.filter(v => v && v.doc).map(v => ({ name: v.name, note: v.note || '', createdAt: v.createdAt, auto: !!v.auto, revision: v.revision || null, doc: v.doc, thumb: typeof v.thumb === 'string' && v.thumb.length < 400000 ? v.thumb : '' }));
+        entry.versions = full.filter(v => v && v.doc).map(v => ({ key: v.local ? undefined : v.key || v.id, edited: v.edited || 0, by: v.by || '', name: v.name, note: v.note || '', createdAt: v.createdAt, auto: !!v.auto, revision: v.revision || null, doc: v.doc, thumb: typeof v.thumb === 'string' && v.thumb.length < 400000 ? v.thumb : '' }));
       }
       if (opts.underlays !== false && PID.Underlay && PID.Underlay.getProjectData) {
         // eslint-disable-next-line no-await-in-loop
@@ -735,7 +740,9 @@
     }
     let library = [];
     if (opts.library !== false && typeof S.listLibrary === 'function') library = ((await S.listLibrary()) || []).map(r => (r && r.def && r.def.id ? r.def : r)).filter(d => d && d.id);
-    return { projects, library, missing };
+    let titleBlocks = [];
+    if (opts.library !== false && PID.TitleBlocks) { try { titleBlocks = (await PID.TitleBlocks.library()).templates; } catch (e) { titleBlocks = []; } }
+    return { projects, library, titleBlocks, missing };
   }
 
   async function buildBackup(opts = {}) {
@@ -759,6 +766,7 @@
       files.push({ name: 'library/components.json', data: JSON.stringify(lib, null, 1) });
       manifest.library = { file: 'library/components.json', count: data.library.length };
     }
+    if (data.titleBlocks.length) files.push({ name: 'library/title-blocks.json', data: JSON.stringify({ format: 'pid-designer.title-blocks', v: 1, templates: data.titleBlocks }, null, 1) });
     files.unshift({ name: 'manifest.json', data: JSON.stringify(manifest, null, 2) });
     files.push({
       name: 'README.txt',
@@ -769,6 +777,7 @@
         `projects/*.pid.json   ${manifest.projects.length} project file(s) (drawing, saved versions, activity log).`,
         '                      Each one can also be opened alone with File > Import > Project file.',
         `library/components.json  ${data.library.length} custom component(s) (Tools > Import component library).`,
+        ...(data.titleBlocks.length ? [`library/title-blocks.json  ${data.titleBlocks.length} title block template(s) (Sheets > Title block templates > Import).`] : []),
         'Restore everything with File > Import > Restore backup (.zip).',
         ...(data.missing.length ? ['', `NOT in this backup, because they could not be read: ${data.missing.join(', ')}.`] : []),
         '',
@@ -838,18 +847,23 @@
       if (data && data.format === 'pid-designer-library') continue;
       const parsed = PID.Export && PID.Export.parseImport ? PID.Export.parseImport(data, f.name.split('/').pop()) : null;
       if (!parsed || parsed.error) { problems.push(`${f.name}: ${(parsed && parsed.error) || 'not a project'}`); continue; }
-      projects.push({ file: f.name, id: (data.project && data.project.id) || null, thumb: (data.project && data.project.thumb) || '', updatedAt: (data.project && data.project.updatedAt) || null, underlay: isObj(data.underlay) ? data.underlay : null, parsed });
+      if (parsed.dropped) problems.push(`${f.name}: ${plural(parsed.dropped, 'damaged item')} ${parsed.dropped === 1 ? 'is' : 'are'} left out`);
+      if (parsed.warning) problems.push(`${f.name}: ${parsed.warning}`);
+      projects.push({ file: f.name, data, id: (data.project && data.project.id) || null, thumb: (data.project && data.project.thumb) || '', updatedAt: (data.project && data.project.updatedAt) || null, underlay: isObj(data.underlay) ? data.underlay : null, parsed });
     }
     let library = [];
-    const libEntry = entries.find(e => /^library\/.*\.json$/i.test(e.name));
+    let titleBlocks = [];
+    const tbEntry = entries.find(e => /^library\/title-blocks\.json$/i.test(e.name));
+    if (tbEntry && PID.TitleBlockLib) { try { titleBlocks = PID.TitleBlockLib.normalizeLibrary(JSON.parse(tbEntry.text()), () => PID.uid('tb')).templates; } catch (e) { problems.push(`${tbEntry.name}: not valid JSON`); } }
+    const libEntry = entries.find(e => e !== tbEntry && /^library\/.*\.json$/i.test(e.name));
     if (libEntry) {
       try {
         const lib = JSON.parse(libEntry.text());
         library = (Array.isArray(lib.symbols) ? lib.symbols : Array.isArray(lib) ? lib : []).filter(d => d && d.id && Array.isArray(d.shapes));
       } catch (e) { problems.push(`${libEntry.name}: not valid JSON`); }
     }
-    if (!manifest && !projects.length && !library.length) throw new Error('this zip is not a P&ID Designer backup');
-    return { manifest, projects, library, problems };
+    if (!manifest && !projects.length && !library.length && !titleBlocks.length) throw new Error('this zip is not a P&ID Designer backup');
+    return { manifest, projects, library, titleBlocks, problems };
   }
 
   /** Restore a parsed backup. opts: {mode:'copy'|'replace', ids?: Set of file names, library: bool}. */
@@ -869,22 +883,29 @@
         res.symbols++;
       }
       if (res.symbols) bus.emit('library:change', { action: 'import', count: res.symbols });
+      if (backup.titleBlocks && backup.titleBlocks.length && PID.TitleBlocks) { // the ones that are here already stay as they are
+        const have = new Set((await PID.TitleBlocks.library()).templates.map(t => t.id));
+        for (const t of backup.titleBlocks) if (!have.has(t.id) && await PID.TitleBlocks.store(t)) res.titleBlocks = (res.titleBlocks || 0) + 1; // eslint-disable-line no-await-in-loop
+      }
     }
-    const existing = new Set(((await S.listProjects()) || []).map(p => p.id));
+    const existing = new Map(((await S.listProjects()) || []).map(p => [p.id, p]));
     const cur = project();
+    if (PID.History && PID.History.flush) await PID.History.flush(); // or it could be stored over what is restored
     for (const p of backup.projects) {
       if (opts.files && !opts.files.has(p.file)) continue;
       const pr = p.parsed;
       const replace = opts.mode === 'replace' && p.id && existing.has(p.id);
       const id = opts.mode === 'replace' && p.id ? p.id : PID.uid('prj');
-      if (replace) {
+      // eslint-disable-next-line no-await-in-loop
+      const ident = PID.Share ? PID.Share.identity(p.data, !replace && !!(await PID.Share.projectOf(p.data))) : null, was = replace && existing.get(id).share;
+      if (was && ident) { // the file it is saved to must not take the restored state for an old one that needs all the changes since then
+        ident.share.id = was.id;
         // eslint-disable-next-line no-await-in-loop
-        await S.deleteProject(id);
-        res.replaced++;
-        if (cur && cur.id === id) res.reopen = true;
+        if (PID.FileLink && await PID.FileLink.linkOf(id)) ident.share.seen = {};
       }
       let name = pr.name;
-      if (!replace && P && typeof P.uniqueName === 'function') {
+      const shared = ident && (p.data.project || {}).shareId && ident.share.id === p.data.project.shareId; // its name belongs to everybody who has it
+      if (!replace && !shared && P && typeof P.uniqueName === 'function') {
         // eslint-disable-next-line no-await-in-loop
         try { name = await P.uniqueName(pr.name); } catch (e) { /* keep */ }
       }
@@ -893,10 +914,18 @@
         // eslint-disable-next-line no-await-in-loop
         try { thumb = await PID.History.makeThumb(pr.doc); } catch (e) { thumb = ''; }
       }
-      const t = Date.now();
+      const t = Date.now(), at = v => PID.clamp(+v || t, 0, t);
       // eslint-disable-next-line no-await-in-loop
-      const rec = await S.putProject({ id, name, description: pr.description, createdAt: pr.createdAt || t, updatedAt: +p.updatedAt || t, thumb, doc: pr.doc });
-      if (!rec) continue;
+      const rec = await (replace ? S.replaceProject : S.putProject)({ id, name, description: pr.description, createdAt: pr.createdAt || t, updatedAt: replace ? t : at(p.updatedAt), thumb, doc: pr.doc,
+        share: ident ? ident.share : was ? Object.assign({}, was, { seen: {}, file: [] }) : null }); // when nobody can tell what is in it, it must not look as if everything since then was deleted
+      if (!rec) { res.failed = (res.failed || 0) + 1; continue; } // no room for it: what is here stays
+      if (replace) {
+        res.replaced++;
+        if (cur && cur.id === id) res.reopen = true;
+        for (const v of await S.listVersions(id)) await S.deleteVersion(v.id); // eslint-disable-line no-await-in-loop
+        await S.clearActivity(id); // eslint-disable-line no-await-in-loop
+      }
+      if (ident && ident.states.length) await PID.Share.remember(id, ident.states); // eslint-disable-line no-await-in-loop
       res.projects++;
       if (!res.openId) res.openId = id;
       if (p.underlay && PID.Underlay && PID.Underlay.setProjectData) {
@@ -904,14 +933,15 @@
         try { if (await PID.Underlay.setProjectData(id, p.underlay)) res.underlays = (res.underlays || 0) + 1; } catch (e) { /* ignore */ }
       }
       for (const v of pr.versions) {
+        // one that was deleted since then comes back as a new one, or the file would delete it again
         // eslint-disable-next-line no-await-in-loop
-        if (await S.putVersion(Object.assign({}, v, { projectId: id }))) res.versions++;
+        if (await S.putVersion(Object.assign({}, v, { projectId: id }, was && Array.isArray(was.gone) && was.gone.includes(v.key) ? { key: undefined } : null))) res.versions++;
       }
       if (pr.activity.length && typeof S.updateActivity === 'function') {
         const list = pr.activity.slice().sort((a, b) => (+b.time || 0) - (+a.time || 0)).slice(0, (S.limits && S.limits.activityPerProject) || 5000);
         for (let i = 0; i < list.length; i += 50) {
           // eslint-disable-next-line no-await-in-loop
-          await Promise.all(list.slice(i, i + 50).map(r => S.updateActivity({ id: PID.uid('a'), projectId: id, time: +r.time || t, kind: String(r.kind), text: String(r.text || ''), data: isObj(r.data) ? r.data : {} }).catch(() => null)));
+          await Promise.all(list.slice(i, i + 50).map(r => S.updateActivity({ id: PID.uid('a'), projectId: id, time: at(r.time), kind: String(r.kind), text: String(r.text || ''), data: isObj(r.data) ? r.data : {} }).catch(() => null)));
         }
       }
     }
@@ -958,7 +988,7 @@
           { label: 'Cancel' },
           {
             label: 'Restore', primary: true, icon: 'restore', onClick: async () => {
-              if (!chosen.size && !(opts.library && backup.library.length)) { toast('Select at least one project.', 'warn'); return false; }
+              if (!chosen.size && !(opts.library && (backup.library.length || backup.titleBlocks.length))) { toast('Select at least one project.', 'warn'); return false; }
               let r;
               try { r = await applyRestore(backup, Object.assign({}, opts, { files: chosen })); } catch (e) {
                 console.error('[PID.Exchange] restore failed:', e); toast('The backup could not be restored.', 'error'); resolve(null); return true;
@@ -966,7 +996,9 @@
               const parts = [plural(r.projects, 'project') + ' restored'];
               if (r.replaced) parts.push(`${r.replaced} replaced`);
               if (r.symbols) parts.push(plural(r.symbols, 'component') + ' added');
-              toast(parts.join(' · '), 'success', { timeout: 5000 });
+              if (r.titleBlocks) parts.push(plural(r.titleBlocks, 'title block') + ' added');
+              if (r.projects || !r.failed) toast(parts.join(' · '), 'success', { timeout: 5000 });
+              if (r.failed) toast(`${plural(r.failed, 'project')} could not be restored: this browser has no room left. What is here already has stayed as it was.`, 'error', { timeout: 0 });
               resolve(r);
               if (r.projects && PID.Projects && PID.Projects.showManager) setTimeout(() => { try { PID.Projects.showManager(); } catch (e) { /* ignore */ } }, 50);
               return true;

@@ -1622,7 +1622,7 @@ window.PID = window.PID || {};
     }, head, bodyEl);
 
     let closed = false, busy = false;
-    const handle = { el: dialog, backdrop, body: bodyEl, buttons: [], close, primary: null };
+    const handle = { el: dialog, backdrop, body: bodyEl, buttons: [], close, primary: null, live: !!opts.live }; // live: it shows the drawing anew after every change of it
 
     const btnEls = buttons.map(b => {
       const cls = ['btn', b.primary ? 'btn-primary' : '', b.danger ? 'btn-danger' : '', b.className || ''];

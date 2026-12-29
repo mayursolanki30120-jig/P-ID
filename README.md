@@ -585,8 +585,43 @@ you choose — for example in a OneDrive, SharePoint or Git folder — and every
 again: until you click **Reconnect** in the message (or **File ▸ Reconnect to saved file**) changes are kept in the browser
 only. This needs Chrome or Edge; other browsers download a copy instead. **File ▸ Stop saving to file** ends the link.
 
+**Work on several computers, or with several people:**
+
+1. On the first computer: **File ▸ Projects folder…** and choose a folder that the other computers can reach (OneDrive,
+   SharePoint, a network drive). Every project gets a file there as soon as you change it; **Save all there now** does it for
+   all projects at once.
+2. On every other computer: **File ▸ Projects folder…** and choose the same folder. **File ▸ Open project…** then lists the
+   projects in it that are not in this browser yet.
+3. Work as usual. Before the app writes a file, and every few seconds, it looks for changes from the others and combines
+   them with yours, item by item and field by field. How fast you see them depends on how fast the folder synchronizes.
+
+For a single project, **File ▸ Save to file…** on one computer and **File ▸ Open file…** on the others do the same.
+
+* When two people change the *same* value, a window shows both values and you choose. Nothing is written until then.
+* Undo takes back only your own changes. What somebody else has worked on since then stays, and a message says so. Saved versions and issued revisions go along; the activity log stays on each
+  computer, and so do pictures for tracing (an exported project file has them).
+* When you open another project, your last changes are written to the file first. Something that needs an answer from you waits
+  until the project is open again.
+* A project that you made from a colleague's project file is asked about before it uses the colleague's file in the projects
+  folder: **Combine**, or **Separate project** with a file of its own.
+* If the file was replaced by an older or a different drawing, you are asked which one stays. The other one is kept under
+  **Versions**. A damaged file is never written over.
+* When a cloud folder has made a copy because two computers were offline, the copy is listed in **File ▸ Open project…**, and
+  **Combine…** adds its changes.
+* After a restart the browser asks once whether the app may write to the folder. Until you allow it, the save indicator shows
+  **File not up to date**; click it.
+* **File ▸ Shared file…** shows who changed the file last. Enter your name there so that the others see it.
+
+**Without a shared folder** (works in every browser): export the project file (`Ctrl+E`), send it, let the other person
+import and change it, and export it again. **File ▸ Import ▸ Changes from a copy of this project…** then adds the changes to
+your drawing, also when you have gone on working.
+
+**The app itself on another computer:** copy the whole app folder, for example on a USB stick, and open `index.html`.
+Nothing has to be installed. Projects are kept per browser, so bring them along with the folder above or with a backup; a
+project from a backup goes on with its shared file.
+
 **Back up regularly:** **File ▸ Export ▸ Backup of all projects (.zip)** (`Alt+Shift+K`) saves every project, its
-versions, activity log and trace underlays plus your component library in one file (restore it with **File ▸ Import ▸
+versions, activity log and trace underlays plus your component library and title block templates in one file (restore it with **File ▸ Import ▸
 Restore backup**). You can also export single projects with **File ▸ Export project file** (`Ctrl+E`, include versions
 and activity) and your symbols with **Tools ▸ Export component library**. To move to another computer or browser,
 copy the app folder, open it there and import the files. **File ▸ Projects** (`Ctrl+O`) shows the storage used and

@@ -1189,7 +1189,6 @@
           else if (out.clear) revClouds = (d.sheet.revClouds || []).filter(x => x.rev === out.rev);
           const row = await PID.History.issueRevision({ rev: out.rev, date: out.date, description: out.description, by: out.by, checked: out.checked, approved: out.approved,
             sheetPatch: revClouds ? { revClouds } : null });
-          if (row && revClouds && JSON.stringify(d.sheet.revClouds || []) !== JSON.stringify(revClouds)) { d.setSheet({ revClouds }); d.commit(`Revision clouds ${out.rev}`); } // older History
           if (D.active) { D.base = latestRevision() ? { kind: 'version', id: latestRevision().id } : D.base; await refresh(); }
           resolve(row);
         },

@@ -465,7 +465,7 @@
       box.appendChild(btn);
       return { btn, sw };
     });
-    const picker = el('input', { type: 'color', class: 'pp-swatch-picker', title: 'Custom colour…', 'aria-label': 'Custom colour', tabindex: '0' });
+    const picker = el('input', { type: 'color', class: 'pp-swatch-picker', 'data-pkey': `${o.key}:custom`, title: 'Custom colour…', 'aria-label': 'Custom colour', tabindex: '0' });
     const custom = el('label', { class: 'pp-swatch pp-swatch-custom', title: 'Custom colour…' }, picker);
     box.appendChild(custom);
     let pickDirty = false;
@@ -722,7 +722,7 @@
     const collapsed = S.collapsed[k] !== undefined ? !!S.collapsed[k] : !!opts.collapsed;
     const sec = el('section', { class: ['pp-sec', collapsed ? 'collapsed' : '', opts.cls], 'data-sec': key });
     const countEl = opts.count !== undefined && opts.count !== null ? el('span', { class: 'pp-sec-count' }, String(opts.count)) : null;
-    const tog = el('button', { type: 'button', class: 'pp-sec-toggle', 'aria-expanded': String(!collapsed) },
+    const tog = el('button', { type: 'button', class: 'pp-sec-toggle', 'data-pkey': `sec.${key}`, 'aria-expanded': String(!collapsed) },
       el('span', { class: 'pp-chev', html: iconHTML('chevron-down', 13) }), el('span', { class: 'pp-sec-title' }, title), countEl);
     tog.addEventListener('click', () => {
       const now = !sec.classList.contains('collapsed');

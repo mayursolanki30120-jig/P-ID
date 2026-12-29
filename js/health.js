@@ -137,9 +137,8 @@
 
   function fileRow() {
     const f = PID.FileLink && PID.FileLink.status();
-    if (!f || !f.fileName) return f && !f.supported ? 'not available in this browser (use Chrome or Edge)' : 'no — File ▸ Save to file… keeps a .pid.json up to date';
-    if (f.state === 'paused') return `"${f.fileName}" — paused, waiting for permission (File ▸ Reconnect to saved file)`;
-    return `"${f.fileName}"${f.lastWrite ? ` — last written ${fmtDate(f.lastWrite)}` : ''}`;
+    if (!f || f.state === 'none') return f && !f.supported ? 'not available in this browser (use Chrome or Edge)' : 'no — File ▸ Save to file… keeps a .pid.json up to date';
+    return `${f.text}${f.state === 'active' && f.lastWrite ? ` · last written ${fmtDate(f.lastWrite)}` : ''}`;
   }
 
   async function showStatus() {

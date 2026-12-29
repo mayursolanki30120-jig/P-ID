@@ -86,7 +86,7 @@ const PRECACHE = [
   'js/exchange.js',
   'js/diff.js',
   'js/walk3d.js',
-  'js/filelink.js',
+  'js/merge-lines.js', 'js/merge-lib.js', 'js/share-lib.js', 'js/share.js', 'js/filelink.js', 'js/folder.js',
   'js/health.js',
   'js/pwa.js',
   'js/ai/templates.js',

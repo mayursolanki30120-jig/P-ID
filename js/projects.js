@@ -104,7 +104,7 @@
   function setCurrent(rec) {
     if (!rec) { PID.app.project = null; renderTitle(); updateDocTitle(); return; }
     const p = Object.assign({}, rec);
-    delete p.doc;
+    delete p.doc; delete p.share; // js/share.js keeps that one
     PID.app.project = p;
     renderTitle();
     updateDocTitle();
@@ -142,6 +142,8 @@
     }
     const next = Object.assign({ name, description: '', createdAt: good ? good.createdAt : now(), thumb: '' }, rec, { id, updatedAt: now(), doc: good ? good.doc : PID.Model.migrate(rec.doc) });
     if (good) next.thumb = good.thumb || '';
+    // a file in a shared folder must not take what is missing here for deleted (js/share.js)
+    if (next.share) next.share = Object.assign({}, next.share, { seen: (good && good.seen) || {}, file: [] });
     if (!(await S.replaceProject(next))) return null;
     const kept = rec && rec.doc ? ` What was found is kept as the version "${DAMAGED}".` : '';
     const text = good ? `The drawing of "${name}" was damaged: ${what}. Its last version without damage is open instead: "${good.name}" of ${PID.fmtDate(good.createdAt)}.${kept}`
@@ -175,7 +177,10 @@
         if (!rescued) return null;
         rec = rescued.rec;
       }
-      if (H() && H().flush) await H().flush();          // save the project we are leaving
+      if (cur && cur.id === id) { if (H() && H().discard) H().discard(); } else { // save the project we are leaving
+        if (H() && H().flush) await H().flush();
+        if (PID.FileLink && !(await PID.FileLink.finish())) toast(`The last changes of "${cur.name}" are not in its file yet. They are saved in this browser and get there when the project is open again.`, 'warn', { timeout: 9000 });
+      }
       if (H() && H().setBaseLabel) H().setBaseLabel(rescued ? 'Recovered drawing' : opts.baseLabel || 'Opened project');
       setCurrent(rec);
       try {
@@ -187,6 +192,7 @@
         toast(`"${rec.name}" could not be opened. Nothing was changed.`, 'error', { timeout: 0 });
         return null;
       }
+      if (PID.Share) PID.Share.open(rec);
       setTabProject(rec.id);
       PID.Store.setMeta('lastProjectId', rec.id);
       if (opts.log !== false) logActivity(rec.id, 'open', 'Opened project');
@@ -308,10 +314,11 @@
     const rec = (await PID.Store.listProjects()).find(p => p.id === id);
     if (!rec) return false;
     if (opts.confirm !== false) {
-      const versions = await PID.Store.listVersions(id);
+      if (current() && current().id === id) { if (H() && H().flush) await H().flush(); if (PID.FileLink) await PID.FileLink.finish(); } // the last changes belong into its file
+      const versions = await PID.Store.listVersions(id), link = PID.FileLink ? await PID.FileLink.linkOf(id) : null, late = link && PID.Share && !(await PID.Share.inFile(id));
       const msg = el('div', { class: 'stack' },
         el('div', { class: 'dialog-message' }, `Delete "${rec.name}"?`),
-        el('div', { class: 'dialog-message dim' }, `The drawing, ${plural(versions.length, 'saved version')} and the activity log are removed permanently. Export the project as JSON first if you may need it again.`));
+        el('div', { class: 'dialog-message dim' }, `The drawing, ${plural(versions.length, 'saved version')} and the activity log are removed permanently. ${late ? `Its file "${link.name}" stays where it is and can be opened again, but it does not have your last changes: open the project and reconnect the file first, or export the project.` : link ? `Its file "${link.name}" stays where it is and can be opened again.` : 'Export the project as JSON first if you may need it again.'}`));
       const ok = await UI.confirm(msg, { title: 'Delete project', okLabel: 'Delete project', danger: true });
       if (!ok) return false;
     }
@@ -319,6 +326,7 @@
     if (isCur && H() && H().flush) await H().flush();
     const done = await PID.Store.deleteProject(id);
     if (!done) return false;
+    PID.bus.emit('project:deleted', { id });
     if (getTabProject() === id) setTabProject(null);
     if ((await PID.Store.getMeta('lastProjectId')) === id) await PID.Store.setMeta('lastProjectId', null);
     if (isCur) {
@@ -393,6 +401,7 @@
     if (!rec) {
       // storage refused the write: keep working on an unsaved in-memory project
       setCurrent({ id: PID.uid('prj'), name: 'Untitled project', description: '', createdAt: now(), updatedAt: now(), thumb: '' });
+      if (PID.Share) PID.Share.open(current());
       PID.bus.emit('project:opened', current());
     }
     return current();
@@ -439,6 +448,7 @@
     const p = current();
     if (!host || !p) return;
     if (editingTitle()) { state.titleEdit.input.focus(); return; }
+    const was = p.name; // p itself gets the new name when somebody else renames the project meanwhile
     const before = Array.from(host.childNodes); // the shell's (or our own) title markup, put back afterwards
     const input = el('input', {
       type: 'text', class: 'input input-sm pt-input', value: p.name, maxlength: '160', spellcheck: 'false',
@@ -457,7 +467,7 @@
         if (shellOwnsTitle(host)) before.forEach(n => host.appendChild(n));
         else renderTitle();
       }
-      if (commit && v && v !== p.name && current() && current().id === p.id) rename(p.id, v);
+      if (commit && v && v !== was && current() && current().id === p.id) rename(p.id, v);
     };
     input.addEventListener('input', fit);
     input.addEventListener('keydown', e => {
@@ -490,15 +500,16 @@
 
     const search = el('input', { type: 'search', class: 'input', placeholder: 'Search projects', 'aria-label': 'Search projects', spellcheck: 'false' });
     const sortSel = el('select', { class: 'select pm-sort', 'aria-label': 'Sort projects' }, SORTS.map(([v, l]) => el('option', { value: v, selected: v === sort }, l)));
-    const grid = el('div', { class: 'pm-grid', role: 'list', 'aria-label': 'Projects' });
+    const grid = el('div', { class: 'pm-grid', role: 'list', 'aria-label': 'Projects' }), folder = el('div', { class: 'pm-folder' });
     const info = el('span', { class: 'pm-info' }, '');
     const toolbar = el('div', { class: 'pm-toolbar' },
       el('div', { class: 'input-affix pm-search' }, svgIcon('search', 14), search),
       sortSel,
       el('span', { class: 'spacer' }),
+      PID.Folder ? el('button', { type: 'button', class: 'btn', title: 'Keep all projects in a folder that other computers can reach', onClick: () => { modal.close(); PID.Folder.show(); } }, el('span', { class: 'btn-icon', html: UI.icon('folder', 14) }), 'Folder…') : null,
       el('button', { type: 'button', class: 'btn', onClick: async () => { modal.close(); await importProject(); } }, el('span', { class: 'btn-icon', html: UI.icon('upload', 14) }), 'Import…'),
       el('button', { type: 'button', class: 'btn btn-primary', onClick: () => showNewDialog() }, el('span', { class: 'btn-icon', html: UI.icon('file-plus', 14) }), 'New project'));
-    const body = el('div', { class: 'pm' }, opts.message ? el('div', { class: 'pm-message dialog-message dim' }, opts.message) : null, toolbar, grid);
+    const body = el('div', { class: 'pm' }, opts.message ? el('div', { class: 'pm-message dialog-message dim' }, opts.message) : null, toolbar, folder, grid);
 
     const modal = UI.modal({
       title: 'Projects', body, width: 980, className: 'pm-modal',
@@ -615,6 +626,7 @@
     offs.push(() => clearInterval(timer));
     state.manager = { modal, refresh };
     refresh();
+    if (PID.Folder) PID.Folder.fill(folder, () => modal.close()); // what is in the projects folder and not here yet
     // store the open drawing (and a throttled thumbnail) so its card is current; projects:change re-renders the grid
     if (H() && H().flush) Promise.resolve(H().flush()).catch(() => {});
     return modal;
@@ -741,8 +753,8 @@
     const saved = H() && H().saveState ? H().saveState().time : 0;
     if ((rec.updatedAt || 0) > Math.max(saved || 0, current().updatedAt || 0) + 500) {
       current().updatedAt = rec.updatedAt;
-      const t = Date.now();
-      if (t - state.remoteNoticeAt < 60000) return;
+      const t = Date.now(), file = PID.FileLink && PID.FileLink.status();
+      if (t - state.remoteNoticeAt < 60000 || (file && file.state === 'active')) return; // the changes come in with the file
       state.remoteNoticeAt = t;
       toast(`"${rec.name}" was changed in another tab. Saving here overwrites those changes.`, 'warn', {
         timeout: 12000, action: { label: 'Reload', onClick: () => open(rec.id, { force: true, baseLabel: 'Reloaded project', log: false }) },
@@ -778,6 +790,8 @@
   const Projects = {
     init, openInitial, open, create, showManager, showNewDialog, rename, duplicate, remove, current,
     exportProject, importProject, startTitleEdit,
+    /** The open project got a new name from somebody else (js/share.js). */
+    refreshTitle() { renderTitle(); updateDocTitle(); PID.bus.emit('project:renamed', current()); },
     list: () => PID.Store.listProjects(),
     uniqueName,
   };

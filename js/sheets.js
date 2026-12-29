@@ -127,7 +127,7 @@
   function ensure(d) {
     let s = store(d);
     if (s) return s;
-    const id = PID.uid('sh');
+    const id = 'sh_1'; // not a random one: every computer that has the drawing gives its only sheet the same
     d.data.sheets = { v: 1, active: id, list: [{ id, name: 'Sheet 1', sheet: null, items: null }] };
     return d.data.sheets;
   }
@@ -304,11 +304,13 @@
   /** Partner of a linked connector: {sh, it, ok, problem} | null when not linked. ok = partner links back. */
   function partnerOf(d, it, ownSheetId) {
     d = d || doc();
+    return partnerIn(list(d), it, ownSheetId || activeId(d));
+  }
+  function partnerIn(all, it, own) {
     const p = it && it.props;
     if (!p || !str(p.linkSheet) || !str(p.linkItem)) return null;
-    const own = ownSheetId || activeId(d);
-    const sh = infoOf(d, p.linkSheet);
-    if (!sh || sh.id !== p.linkSheet) return { sh: null, it: null, ok: false, problem: 'sheet' };
+    const sh = all.find(s => s.id === p.linkSheet);
+    if (!sh) return { sh: null, it: null, ok: false, problem: 'sheet' };
     const other = (sh.items || []).find(x => x && x.id === p.linkItem);
     if (!other || !linkSpec(other)) return { sh, it: null, ok: false, problem: 'item' };
     const back = other.props || {};
@@ -335,16 +337,15 @@
     return p ? str(p.lineNo).trim() : '';
   }
 
-  /** Bring every linked connector's reference text up to date (partner drawing no. + zone). */
-  function syncLinks(d) {
-    const all = list(d);
-    if (all.length < 2) return 0;
-    let n = 0;
+  /** What the texts of the linked connectors have to be (partner drawing no. + zone): [{sh, it, patch}]. all = sheets as list() gives
+   *  them. Also for a merged drawing, so that every computer comes to the same (js/merge-lib.js). */
+  function linkTexts(all) {
+    const out = [];
     for (const sh of all) {
       for (const it of sh.items || []) {
         const spec = linkSpec(it);
         if (!spec) continue;
-        const pr = partnerOf(d, it, sh.id);
+        const pr = partnerIn(all, it, sh.id);
         if (!pr || !pr.it) continue;
         const p = it.props || {};
         const patch = {};
@@ -356,10 +357,20 @@
           const ln = attachedLineNo(sh.items, it.id) || str(q.line).trim() || attachedLineNo(pr.sh.items, pr.it.id);
           if (ln) patch.line = ln;
         }
-        if (!Object.keys(patch).length) continue;
-        setProps(d, sh, it, patch);
-        n++;
+        if (Object.keys(patch).length) out.push({ sh, it, patch });
       }
+    }
+    return out;
+  }
+  /** Bring every linked connector's reference text up to date. */
+  function syncLinks(d) {
+    if (!isMulti(d)) return 0;
+    let n = 0;
+    for (let turn = 0; turn < 3; turn++) { // a name that was filled in may be missing at the other end
+      const l = linkTexts(list(d));
+      if (!l.length) break;
+      for (const x of l) setProps(d, x.sh, x.it, x.patch);
+      n += l.length;
     }
     return n;
   }
@@ -538,8 +549,8 @@
     name = str(name).trim();
     if (!d || !name) return false;
     const s = ensure(d);
-    const e = s.list.find(x => x.id === (id || s.active)) || s.list[0];
-    if (e.name === name) return false;
+    const e = s.list.find(x => x.id === (id || s.active));
+    if (!e || e.name === name) return false;
     const old = e.name;
     e.name = name.slice(0, 60);
     d.dirty = true;
@@ -1007,7 +1018,8 @@
   }
 
   function renderBar() {
-    if (!st.bar || !st.tabsEl || st.drag) return;
+    if (!st.bar || !st.tabsEl || st.drag || st.renaming) return;
+    const focused = st.tabsEl.contains(document.activeElement);
     const d = doc();
     const all = list(d);
     const scroll = st.tabsEl.scrollLeft;
@@ -1027,6 +1039,7 @@
       st.tabsEl.appendChild(tab);
     }
     st.tabsEl.scrollLeft = scroll;
+    if (focused) { const t = st.tabsEl.querySelector('.sht-tab.active'); if (t) t.focus({ preventScroll: true }); }
     const cur = all.find(s => s.active) || all[0];
     st.infoEl.textContent = '';
     st.infoEl.appendChild(icon('layers', 13));
@@ -1144,7 +1157,7 @@
       done = true;
       st.renaming = null;
       const v = input.value.trim();
-      if (ok && v && v !== sh.name) rename(sh.id, v); else renderBar();
+      if (!(ok && v && v !== sh.name && rename(sh.id, v))) renderBar();
       const E = editor();
       if (E) E.focus();
     };
@@ -1419,7 +1432,7 @@
 
   const Sheets = {
     init, list, count, isMulti, activeId, switchTo, next, prev, add, duplicate, remove, rename, move, properties,
-    link, unlink, partnerOf, jumpToPartner, linkDialog, createPartner, focusItem, sheetJSON, zoneOf, syncLinks,
+    link, unlink, partnerOf, jumpToPartner, linkDialog, createPartner, focusItem, sheetJSON, zoneOf, linkTexts, syncLinks,
     plantDoc, select3D, propsSection, contextItems, menuItems, suggestPartner,
     navigator: a => navigator(a), reports: a => reports(a), printDialog: a => printDialog(a), printAll: a => printAll(a),
     splitTopology: (t, o) => splitTopology(t, o),

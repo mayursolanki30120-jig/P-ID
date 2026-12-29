@@ -1495,7 +1495,7 @@
     ui.fixAll.setAttribute('data-tip-pos', 'bottom-right');
     renderWhen();
     // list
-    const keepScroll = ui.list.scrollTop;
+    const keepScroll = ui.list.scrollTop, focused = ui.list.contains(document.activeElement) && document.activeElement.closest('.lint-issue');
     ui.list.textContent = '';
     if (!ui.issues.length) {
       const on = RULES.filter(r => isEnabled(r.id, doc())).length;
@@ -1520,6 +1520,7 @@
       }
     }
     ui.list.scrollTop = keepScroll;
+    if (focused) { const r = ui.list.querySelector(`.lint-issue[data-id="${CSS.escape(focused.dataset.id)}"]`) || ui.list.querySelector('.lint-issue'); if (r) r.focus({ preventScroll: true }); } // else the arrow keys would move the selected item
     renderFoot();
     renderBadges(s);
   }
@@ -1822,7 +1823,7 @@
     build();
     const bus = PID.bus;
     bus.on('doc:commit', () => schedule());
-    bus.on('doc:loaded', () => { ui.active = null; clearRings(); schedule(120); });
+    bus.on('doc:loaded', e => { if (!e || e.reason !== 'sync') { ui.active = null; clearRings(); } schedule(120); });
     bus.on('library:change', () => schedule());
     bus.on('app:ready', () => { check({ keepRing: true }); });
     bus.on('selection:change', ids => {

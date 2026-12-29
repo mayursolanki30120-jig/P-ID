@@ -212,7 +212,7 @@
     resolveNow();
     if (S.trace) S.trace = m.comps.has(S.trace.id) || m.pipes.has(S.trace.id) ? M().trace(m, S.st, S.trace.id, S.trace.dir, S.st.sol) : null;
     if (S.what && !m.comps.has(S.what.id)) S.what = null;
-    closePopover();
+    if (S.pop && (comp(S.pop.id) || m.pipes.has(S.pop.id))) { buildPopover(); placePopover(); } else closePopover();
     drawOverlay(true);
     renderDock(true);
   }
