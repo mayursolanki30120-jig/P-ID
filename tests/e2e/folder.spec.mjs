@@ -138,7 +138,7 @@ test('without permission the project waits and says so; a project that shall hav
 test('with real handles: folder and file are there again after a reload; all projects can be put there at once', async ({ page }) => {
   const errors = collectErrors(page);
   await page.addInitScript(() => {
-    localStorage.setItem('pid.quickstartSeen', '1');
+    try { localStorage.setItem('pid.quickstartSeen', '1'); } catch (e) { return; } // a frame without storage
     window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('Projects', { create: true });
     window.showSaveFilePicker = window.showOpenFilePicker = async () => { throw Object.assign(new Error('no'), { name: 'AbortError' }); };
   });
