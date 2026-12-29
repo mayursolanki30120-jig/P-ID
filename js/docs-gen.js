@@ -478,6 +478,8 @@
       let cv = '';
       if (calc && isNum(calc.cv)) cv = fmt(calc.cv);
       const rem = [];
+      const ball = PID.ValveData && PID.ValveData.isBall(d) ? PID.ValveData.summary(c) : '';
+      if (ball) rem.push(ball);
       if (calc && calc.body && calc.body.nps) rem.push(`Proposed body ${calc.body.nps}"`);
       if (calc && calc.orifice && calc.orifice.letter) rem.push(`Orifice ${calc.orifice.letter} (API 526)`);
       if (/^relief\./.test(c.symbol) || d.category === 'Relief & Regulators') { const set = str(p.set) || (calc && isNum(calc.set) ? fmt(calc.set, 'barg') : ''); if (set) rem.push(`Set ${set}`); }
@@ -669,7 +671,7 @@
       const o = (PID.UI && PID.UI.normOptions ? PID.UI.normOptions(f.options) : []).find(x => String(x.value) === String(v));
       return o ? String(o.label) : String(v);
     }
-    return str(v);
+    return str(v) + (f.unit ? ` ${f.unit}` : '');
   }
   const USED_PROPS = /^(service|duty|designpressure|design_pressure|designtemp|designtemperature|design_temp|material|moc|data|size|text|fn|loop|loc|locline|proc)$/i;
 

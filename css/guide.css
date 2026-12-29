@@ -1,0 +1,39 @@
+/* P&ID Designer — guide.css: guided tour (js/guide.js)
+ * #guide covers the window (below dialogs, menus and toasts) and takes every click; the ring's shadow dims the rest.
+ */
+
+.guide { position: fixed; inset: 0; z-index: 900; overflow: hidden; }
+.guide-ring {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  box-shadow: 0 0 0 9999px var(--backdrop);
+  pointer-events: none;
+  transition: left var(--t-med) var(--ease), top var(--t-med) var(--ease), width var(--t-med) var(--ease), height var(--t-med) var(--ease);
+}
+.guide.no-target .guide-ring { border-color: transparent; }
+
+.guide-card {
+  position: absolute;
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2);
+}
+.guide-progress { height: 3px; background: var(--panel-3); }
+.guide-progress span { display: block; height: 100%; background: var(--accent); transition: width var(--t-med) var(--ease); }
+.guide-body { padding: 14px 16px 12px; }
+.guide-title { margin-bottom: 6px; font-size: 15px; font-weight: 650; line-height: 1.35; }
+.guide-text { color: var(--text-dim); font-size: 13px; line-height: 1.55; }
+.guide-text .kbd { margin: 0 1px; }
+.guide-foot { display: flex; align-items: center; gap: 6px; padding: 10px 12px 12px 16px; }
+.guide-foot .spacer { flex: 1 1 auto; }
+.guide-count { color: var(--text-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) { .guide-ring, .guide-progress span { transition: none; } }
+@media print { .guide { display: none; } }

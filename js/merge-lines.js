@@ -277,7 +277,7 @@
       cuts.forEach((l, i) => l.forEach(c => { c.side = i; c.run = nearest(b.points, [(c.pin[0] + c.pout[0]) / 2, (c.pin[1] + c.pout[1]) / 2]).run; }));
       const [m, t] = cuts.map(l => l.slice()), all = []; // along the line; each side keeps its own order
       while (m.length || t.length) all.push((!t.length || (m.length && (m[0].run < t[0].run || (m[0].run === t[0].run && m[0].comp < t[0].comp))) ? m : t).shift());
-      sides.forEach((S, i) => { if (ENDS.some(e => b[e] && moved[i].has(b[e].item))) all.forEach(c => moved[i].add(c.comp)); });
+      sides.forEach((S, i) => { if (ENDS.some(e => b[e] && (moved[i].has(b[e].item) || moved[i].has(`${b[e].item} ${b[e].port}`)))) all.forEach(c => moved[i].add(c.comp)); });
       const made = all.map(c => [c, sides[c.side].at.get(c.comp)]);
       for (const V of [B, M, T]) {
         let cur = { id, root: 'from' };

@@ -963,7 +963,7 @@
    * Block items
    * ============================================================================================================== */
 
-  const EQT_ROWS = [['SERVICE', 'service'], ['DATA', 'data'], ['DESIGN PRESSURE', 'designPressure'], ['DESIGN TEMP.', 'designTemp'], ['MATERIAL', 'material']];
+  const EQT_BASE = [['SERVICE', 'service'], ['DATA', 'data'], ['DESIGN PRESSURE', 'designPressure'], ['DESIGN TEMP.', 'designTemp'], ['MOC', 'material']];
 
   function equipmentList(doc, item) {
     // props.tags: null/absent = all equipment; an array (even empty, as Properties writes when nothing is ticked)
@@ -982,10 +982,32 @@
     return list;
   }
 
+  /** Construction type for the equipment table: the item's own Type, else read from the drawing
+   *  (limpet / internal coil, jacket, shell & tube or plate exchanger). */
+  function eqTypeText(it, def) {
+    const p = it.props || {};
+    if (str(p.eqType).trim()) return up(p.eqType).trim();
+    const field = k => (def.fields || []).find(f => f.key === k);
+    const val = k => (p[k] !== undefined ? p[k] : (field(k) || {}).default);
+    if (field('coil') && val('coil') === 'limpet') return 'LIMPET';
+    if (field('coil') && val('coil') === 'internal') return val('jacket') ? 'JACKETED + COIL' : 'INTERNAL COIL';
+    if (field('jacket') && val('jacket')) return 'JACKETED';
+    const id = str(def.id);
+    if (/^hx\.(shelltube|utube|singlepass|condenser|kettle)$/.test(id)) return 'S & T';
+    if (id === 'hx.plate') return 'PHE';
+    return '';
+  }
+
   function renderEquipmentTable(item, doc) {
     const x0 = +item.x || 0, y0 = +item.y || 0;
     const g = S('g', { class: 'block-equipment-table', 'font-family': FONT });
     const eq = equipmentList(doc, item);
+    // CAPACITY row only when a listed item has one (vessels, reactors, filters, tanks)
+    const capOf = it => (PID.Model && PID.Model.capacityOf ? PID.Model.capacityOf(it) : null);
+    let EQT_ROWS = eq.some(({ it }) => capOf(it) !== null)
+      ? EQT_BASE.slice(0, 2).concat([['CAPACITY', 'capacity']], EQT_BASE.slice(2)) : EQT_BASE;
+    // TYPE row (JACKETED / LIMPET / S&T…) only when a listed item has one
+    if (eq.some(({ it, def }) => eqTypeText(it, def))) EQT_ROWS = EQT_ROWS.concat([['TYPE', 'eqType']]);
     const CELL = 8, LAB = 7.5, TAG = 12, LH = 10.5, PAD = 5;
     const labW = Math.max(...EQT_ROWS.map(r => tw(r[0], LAB))) + 2 * PAD + 6;
     const cols = eq.map(({ it, def }) => {
@@ -995,7 +1017,9 @@
         data: str(p.data),
         designPressure: str(p.designPressure),
         designTemp: str(p.designTemp),
-        material: up(p.material),
+        material: PID.Model && PID.Model.mocText ? PID.Model.mocText(it) : up(p.material),
+        capacity: capOf(it) !== null ? PID.Model.fmtCapacity(capOf(it)) : '',
+        eqType: eqTypeText(it, def),
       };
       return { tag: up(it.tag) || '—', vals };
     });

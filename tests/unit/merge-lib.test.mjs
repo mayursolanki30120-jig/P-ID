@@ -50,6 +50,31 @@ test('the same field changed by both is asked, and the answer is used', () => {
   assert.deepEqual([get(c, 'p1').x, get(c, 'p1').y, get(c, 'l1').props.size], [100, 170, '100']);
 });
 
+test('nozzles of their own, headers and floors', () => {
+  const port = (j, id) => { const i = j.items.find(x => x.id === id), d = new PID.Doc(plain(j), { silent: true }); return PID.Symbols.portsWorld(i, d.symbolDef(i)); };
+  const b = edit(start(), (j, g) => { g('p1').nozzles = [{ id: 'n1', x: 20, y: 0, dir: 'N', size: '25NB' }, { id: 'n2', x: 40, y: 0, dir: 'N', size: '', header: { height: 20, spacing: 20, branches: [{ id: 'b1', size: '15NB' }] } }];
+    const at = port(j, 'p1').find(q => q.id === 'n1'); g('l1').points = [[at.x, at.y], [at.x, 20], [600, 20]]; g('l1').from = { item: 'p1', port: 'n1' }; });
+  const at = plain(port(b, 'p1').find(q => q.id === 'n1'));
+  // one moves the nozzle, and the line follows; the other one leads the line another way, gives a size and adds a branch
+  const m = edit(b, (j, g) => { g('p1').nozzles[0].x = 30; g('l1').points[0][0] += 10; g('l1').points[1][0] += 10; });
+  const t = edit(b, (j, g) => { g('p1').nozzles[0].size = '40NB'; g('p1').nozzles[1].header.branches.push({ id: 'b2', size: '20NB' }); g('l1').points[1][1] = 10; g('l1').points[2][1] = 10; });
+  for (const r of [run(b, m, t), run(b, t, m)]) {
+    assert.deepEqual(brief(r), []);
+    assert.deepEqual(plain(get(r, 'p1').nozzles.map(n => [n.x, n.size, n.header ? n.header.branches.map(q => q.id) : 0])), [[30, '40NB', 0], [40, '', ['b1', 'b2']]]);
+    assert.deepEqual(plain(get(r, 'l1').points), [[at.x + 10, at.y], [at.x + 10, 10], [600, 10]]);
+  }
+  // one removes a nozzle, the other leads a line to it: it stays. One that is removed together with its line's end goes
+  for (const [cut, id] of [[g => { g('p1').nozzles.shift(); }, 'n1'], [g => { delete g('p1').nozzles[1].header; }, 'b1'], [g => { delete g('p1').nozzles; }, 'b1']]) {
+    const free = edit(b, (j, g) => { g('l1').from = null; }), q = port(b, 'p1').find(x => x.id === id);
+    const gone = edit(free, (j, g) => cut(g)), used = edit(free, j => { j.items.push(line('l2', [[q.x, q.y], [q.x, -90]], { from: { item: 'p1', port: id } })); });
+    for (const r of [run(free, gone, used), run(free, used, gone)]) { assert.deepEqual(plain([get(r, 'l2').from, get(r, 'l2').points[0]]), [{ item: 'p1', port: id }, [q.x, q.y]]); assert.ok(port(r.doc, 'p1').some(x => x.id === id)); }
+  }
+  assert.deepEqual(plain(get(run(b, edit(b, (j, g) => { g('p1').nozzles.shift(); }), edit(b, (j, g) => { g('p1').desc = 'x'; })), 'p1').nozzles.map(n => n.id)), ['n2']);
+  // half of a place from each side would be a third place; equipment knows its floor by the place in the list
+  const f = (names, x, y) => edit(b, (j, g) => { j.settings.floors = names.map((name, i) => ({ name, elev: i })); Object.assign(g('p1').nozzles[0], { x, y }); });
+  assert.deepEqual(brief(run(b, f(['A', 'B', 'C'], 25, 0), f(['X', 'A'], 20, 5))).map(s => s.split('|').slice(0, 2).join()).sort(), [',Floors', 'P1,Position']);
+});
+
 test('a deletion does not win over a change unless chosen', () => {
   const b = start(), del = edit(b, j => { j.items = j.items.filter(i => i.id !== 'p1'); }), chg = edit(b, (j, g) => { g('p1').desc = 'x'; });
   for (const [m, t, deleted] of [[del, chg, 'mine'], [chg, del, 'theirs']]) {

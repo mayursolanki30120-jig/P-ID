@@ -38,12 +38,13 @@
     props: { $design: ['designP', 'designT'], $test: ['testP', 'testMedium'], $tracing: ['tracing', 'traceT'], $insulation: ['insulation', 'insThk'], $link: ['linkSheet', 'linkItem'] },
     proc: { $flow: ['q', 'qb'] }, sheet: { $size: ['size', 'orientation', 'width', 'height'] }, tags: { $format: ['format', 'area', 'digits'] },
     'classes*': { $limits: ['rating', 'group', 'tMin', 'tMax', 'pt'] }, 'revClouds*': { $pos: ['x', 'y', 'w', 'h'] },
+    'nozzles*': { $pos: ['x', 'y', 'dir', 'len'] }, header: { $layout: ['height', 'spacing', 'side'] },
   };
   const GROUPED = new Set([GROUPS].concat(Object.values(INNER)).flatMap(g => Object.keys(g)));
-  const NAMES = { $project: 'Project', $design: 'Design pressure / temperature', $test: 'Test pressure / medium', $tracing: 'Tracing', $insulation: 'Insulation', $link: 'Linked connector', $flow: 'Flow', $size: 'Sheet size', $limits: 'Rating and limits', $format: 'Tag format', $route: 'Route', $pos: 'Position', $label: 'Label position', lineNo: 'Line number', desc: 'Description', $order: 'Order', tbTemplate: 'Title block template' };
+  const NAMES = { $project: 'Project', $design: 'Design pressure / temperature', $test: 'Test pressure / medium', $tracing: 'Tracing', $insulation: 'Insulation', $link: 'Linked connector', $flow: 'Flow', $size: 'Sheet size', $limits: 'Rating and limits', $format: 'Tag format', $route: 'Route', $pos: 'Position', $label: 'Label position', $layout: 'Header layout', lineNo: 'Line number', desc: 'Description', $order: 'Order', tbTemplate: 'Title block template' };
   // how this person likes to draw: never worth a question
   const QUIET = new Set(['snap', 'showGrid', 'gridSize', 'lineJumps', 'defaultLineType', 'wheel', 'tagStart', 'healOnDelete']);
-  const WHOLE = new Set(['tbTemplate', 'pt', 'stress']);  // one value: a mixture of two would be a third one
+  const WHOLE = new Set(['tbTemplate', 'pt', 'stress', 'floors']); // one value: a mixture of two would be a third one (equipment knows its floor by the place in the list)
   const SETS = new Set(['reserved', 'retired']);          // lists of things without a name: the content is the name
   const LINES = new Set(['notes']);                       // numbered texts
   const ROWS = new Set(['revisions']);                    // a new entry is one value: not "Rev B" of one person with the date of another
@@ -194,12 +195,19 @@
     for (const k in it) if (GROUPED.has(k)) Object.assign(out, it[k]); else out[k] = it[k];
     return out;
   }
-  /** Items that one side has moved or turned (lines: re-routed). */
+  /** Items that one side has moved or turned (lines: re-routed), and 'item port' where only that connection has another place now. */
   function shifted(old, items) {
-    const was = new Map(old.map(i => [i.id, i])), out = new Set();
-    for (const i of items) { const o = was.get(i.id); if (o && o !== i && (i.type === 'pipe' ? !same(o.points, i.points) : GROUPS.$pos.some(k => o[k] !== i[k]))) out.add(i.id); }
+    const was = new Map(old.map(i => [i.id, i])), out = new Set(), S = PID.Symbols;
+    const places = i => new Map(S.portsWorld(i, S.get(i.symbol) || S.missing(i.symbol)).map(p => [p.id, `${p.x} ${p.y} ${p.dir}`]));
+    for (const i of items) {
+      const o = was.get(i.id);
+      if (!o || o === i) continue;
+      if (i.type === 'pipe' ? !same(o.points, i.points) : GROUPS.$pos.some(k => o[k] !== i[k])) out.add(i.id);
+      else if (i.type === 'component' && !same(o.nozzles, i.nozzles)) { const p = places(o); for (const [k, at] of places(i)) if (p.get(k) !== at) out.add(`${i.id} ${k}`); }
+    }
     return out;
   }
+  const hasMoved = (set, end) => set.has(end.item) || set.has(`${end.item} ${end.port}`);
   /** x without what has changed by itself since b: the route of a line that has followed what it hangs on, an end that hangs on
    *  nothing any more or on another piece of the line it branches off, the text of a linked connector, a link whose other end is gone.
    *  moved = ids of what was moved, has(id): is it still there? */
@@ -208,7 +216,7 @@
       const y = Object.assign({}, x);
       for (const e of ['from', 'to']) {
         if (!b[e]) continue;
-        if (moved.has(b[e].item)) y.points = b.points;
+        if (hasMoved(moved, b[e])) y.points = b.points;
         if (x[e] ? b[e].port === 'tee' && x[e].port === 'tee' : !has(b[e].item)) y[e] = b[e];
       }
       return y;
@@ -288,7 +296,7 @@
     // the route has changed because what the line hangs on was moved: its ends follow (heal), so there is nothing to ask, and a
     // route that the other side has drawn by hand stays. Two drawn by hand are a question.
     if (M.$route && T.$route && B.$route && ![M, T].some(x => same(x.$route, B.$route))) {
-      const by = (x, set) => same(x.$route.from, B.$route.from) && same(x.$route.to, B.$route.to) && ['from', 'to'].some(e => B.$route[e] && set.has(B.$route[e].item)), [bm, bt] = [by(M, ctx.shiftM), by(T, ctx.shiftT)];
+      const by = (x, set) => same(x.$route.from, B.$route.from) && same(x.$route.to, B.$route.to) && ['from', 'to'].some(e => B.$route[e] && hasMoved(set, B.$route[e])), [bm, bt] = [by(M, ctx.shiftM), by(T, ctx.shiftT)];
       if (bm || bt) { const keep = bm && bt ? (JSON.stringify(M.$route) < JSON.stringify(T.$route) ? M : T) : bm ? T : M; M.$route = T.$route = keep.$route; }
     }
     const inst = M.props && M.props.fn !== undefined && T.props;
@@ -317,6 +325,20 @@
       }
     }
     return out;
+  }
+  /** A nozzle or header connection that one side has removed and the other one has led a line to: it stays. before = loose() of both. */
+  function keepNozzles(items, versions, before, defs) {
+    const S = PID.Symbols, byId = new Map(items.map(i => [i.id, i])), has = (c, port) => S.portsWorld(c, defs[c.symbol] || S.get(c.symbol) || S.missing(c.symbol)).some(q => q.id === port);
+    for (const p of items) if (isLine(p)) for (const end of ['from', 'to']) {
+      const at = p[end], c = at && byId.get(at.item);
+      if (!c || c.type !== 'component' || before.some(l => l.has(`${p.id} ${end}`)) || has(c, at.port)) continue;
+      const was = versions.map(v => v.find(i => i.id === c.id)).find(x => x && x.nozzles && has(x, at.port)), n = was && was.nozzles.find(q => q.id === at.port || S.headerConns(q).some(b => b.id === at.port));
+      if (!n) continue;
+      const list = (c.nozzles || []).slice(), i = list.findIndex(q => (q.port || q.id) === (n.port || n.id));
+      if (i < 0) list.push(n); else list[i] = n;
+      byId.set(c.id, Object.assign({}, c, { nozzles: list }));
+    }
+    return items.map(i => byId.get(i.id));
   }
   /** One end of a line at another place, the next piece stays level or upright (js/pipes.js does it better). */
   function pull(points, end, to) {
@@ -509,7 +531,8 @@
       spots.push(...LN.replay(...V, moved));
       [ctx.shiftM, ctx.shiftT] = moved;
       const items = mergeList(...V.map(LN.items), i => i.id, at, ctx, (x, y, z, p) => mergeItem(x, y, z, p, ctx));
-      const h = heal(LN.settle(items, spots, V.slice(1)), [loose(m.items, mine.customSymbols), loose(t.items, theirs.customSymbols)], symbols);
+      const before = [loose(m.items, mine.customSymbols), loose(t.items, theirs.customSymbols)];
+      const h = heal(keepNozzles(LN.settle(items, spots, V.slice(1)), [m.items, t.items], before, symbols), before, symbols);
       healed += h.n;
       return Object.assign(out, { items: h.items });
     });

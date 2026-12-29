@@ -124,9 +124,32 @@
 
   const LEVEL_FIELD = { key: 'level', label: 'Show liquid level', type: 'checkbox', default: false };
   const JACKET_FIELD = { key: 'jacket', label: 'Jacket', type: 'checkbox', default: true };
+  /** Heating / cooling coil of a reactor: limpet (half-pipe) coil welded outside, or a helical coil inside. */
+  const COIL_FIELD = {
+    key: 'coil', label: 'Coil', type: 'select', default: 'none',
+    options: [['none', 'None'], ['limpet', 'Limpet coil (outside)'], ['internal', 'Internal coil']],
+  };
+  /** Limpet coil: half-pipe bumps on both sides of a vertical shell x0..x1 from y0 to y1. */
+  function limpet(x0, x1, y0, y1, pitch = 8) {
+    const out = [];
+    for (let y = y0; y + pitch <= y1 + 0.01; y += pitch) {
+      out.push(path(`M${x0} ${r2(y)} A${pitch / 2} ${pitch / 2} 0 0 0 ${x0} ${r2(y + pitch)}`, { sw: FINE, when: 'coil=limpet' }));
+      out.push(path(`M${x1} ${r2(y)} A${pitch / 2} ${pitch / 2} 0 0 1 ${x1} ${r2(y + pitch)}`, { sw: FINE, when: 'coil=limpet' }));
+    }
+    return out;
+  }
+  /** Internal helical coil seen from the side: flat ellipses from y0 to y1. */
+  function innerCoil(x0, x1, y0, y1, pitch = 8) {
+    const out = [], rx = (x1 - x0) / 2;
+    for (let y = y0; y <= y1 + 0.01; y += pitch) {
+      out.push(path(`M${x0} ${r2(y)} A${rx} 2.6 0 1 0 ${x1} ${r2(y)} A${rx} 2.6 0 1 0 ${x0} ${r2(y)}`, { sw: FINE, when: 'coil=internal' }));
+    }
+    return out;
+  }
   const IMPELLER_FIELD = {
     key: 'impeller', label: 'Impeller', type: 'select', default: 'turbine',
-    options: [['turbine', 'Turbine'], ['propeller', 'Propeller'], ['paddle', 'Paddle'], ['anchor', 'Anchor'], ['none', 'None']],
+    options: [['turbine', 'Turbine'], ['gasinducing', 'Gas-inducing turbine'], ['propeller', 'Propeller'], ['paddle', 'Paddle'],
+      ['anchor', 'Anchor'], ['none', 'None']],
   };
 
   /** Agitator: shaft from yTop down to the impeller at yImp (half width hw); the anchor variant sits at yAnchor. */
@@ -145,6 +168,21 @@
         sx({ sw: SEC, fill: 'paper' }, W('impeller=propeller'))),
       // paddle: flat blade
       rect(cx - hw, yImp - 2.5, 2 * hw, 5, sx({ sw: SEC, fill: 'paper' }, W('impeller=paddle'))),
+      // gas-inducing (self-aspirating) turbine: hollow shaft drawing gas from the headspace through inlet holes,
+      // hollow rotor dispersing it as bubbles at the blade tips
+      line(cx - 2, yTop, cx - 2, yImp - 4, sx({ sw: SEC }, W('impeller=gasinducing'))),
+      line(cx + 2, yTop, cx + 2, yImp - 4, sx({ sw: SEC }, W('impeller=gasinducing'))),
+      polyline([[cx - 7, yTop + 27], [cx - 2.6, yTop + 30]], sx({ sw: FINE }, W('impeller=gasinducing'))),
+      polyline([[cx + 7, yTop + 27], [cx + 2.6, yTop + 30]], sx({ sw: FINE }, W('impeller=gasinducing'))),
+      arrowHead(cx - 2.6, yTop + 30, 34, 3.5, 1.6, W('impeller=gasinducing')),
+      arrowHead(cx + 2.6, yTop + 30, 146, 3.5, 1.6, W('impeller=gasinducing')),
+      rect(cx - hw, yImp - 4, 2 * hw, 8, sx({ sw: SEC, fill: 'paper' }, W('impeller=gasinducing'))),
+      line(cx - hw + 3, yImp, cx + hw - 3, yImp, sx({ sw: FINE, dash: 'dashed' }, W('impeller=gasinducing'))),
+      ...[-1, 1].flatMap(sg => [
+        circle(r2(cx + sg * (hw + 3.5)), yImp - 1, 1.6, sx({ sw: FINE }, W('impeller=gasinducing'))),
+        circle(r2(cx + sg * (hw + 6.5)), yImp - 6, 2, sx({ sw: FINE }, W('impeller=gasinducing'))),
+        circle(r2(cx + sg * (hw + 3)), yImp - 11, 1.4, sx({ sw: FINE }, W('impeller=gasinducing'))),
+      ]),
       // anchor: U following the bottom head
       path(`M${cx - hw} ${yAnchor - anchorH} V${yAnchor - 6} Q${cx - hw} ${yAnchor} ${cx - hw + 6} ${yAnchor} ` +
         `H${cx + hw - 6} Q${cx + hw} ${yAnchor} ${cx + hw} ${yAnchor - 6} V${yAnchor - anchorH}`,
@@ -401,6 +439,33 @@
       ],
     },
     {
+      id: 'vessel.carboy', name: 'Carboy / Barrel', tagPrefix: 'CB',
+      keywords: ['carboy', 'barrel', 'drum', 'charging drum', 'chemical drum', 'hdpe drum', 'al drum', 'container', 'charging'],
+      legend: 'Carboy / barrel', w: 80, h: 44,
+      ports: [port('out', 80, 22, 'E'), port('top', 40, 4, 'N')],
+      shapes: [
+        stub(72, 22, 80, 22),
+        path('M12 4 H62 A10 18 0 0 1 62 40 H12', PAPER),
+        path('M12 4 A10 18 0 1 0 12 40 A10 18 0 1 0 12 4', PAPER),
+        path('M30 4 A10 18 0 0 1 30 40', { sw: SEC }), path('M34 4 A10 18 0 0 1 34 40', { sw: SEC }),
+        path('M48 4 A10 18 0 0 1 48 40', { sw: SEC }), path('M52 4 A10 18 0 0 1 52 40', { sw: SEC }),
+      ],
+    },
+    {
+      id: 'vessel.vacuumtrap', name: 'Vacuum Trap / Catch Pot', tagPrefix: 'V',
+      keywords: ['vacuum trap', 'catch pot', 'receiving pot', 'knock out pot', 'ko pot', 'seal pot', 'liquid trap', 'receiver'],
+      legend: 'Vacuum trap / catch pot', w: 60, h: 100,
+      fields: [LEVEL_FIELD],
+      ports: [port('in', 20, 0, 'N'), port('out', 40, 0, 'N'), port('side', 60, 40, 'E'), port('drain', 30, 100, 'S')],
+      shapes: [
+        stub(20, headTopY(5, 55, 10, 10, 20), 20, 0), stub(40, headTopY(5, 55, 10, 10, 40), 40, 0),
+        stub(55, 40, 60, 40), stub(30, 90, 30, 100),
+        vShell(5, 55, 10, 90, 10),
+        line(20, headTopY(5, 55, 10, 10, 20), 20, 66, { sw: SEC }),
+        ...level(5, 55, 58),
+      ],
+    },
+    {
       id: 'bin.hopper', name: 'Bin / Hopper', tagPrefix: 'T',
       keywords: ['bin', 'hopper', 'bunker', 'surge bin', 'feed hopper', 'solids', 'powder', 'cone'],
       legend: 'Bin / hopper', w: 80, h: 100,
@@ -459,16 +524,71 @@
   // Stirred reactor geometry: 100x200, shell x 20..80, top apex 40, bottom apex 180, jacket 8 outside.
   const RS = { x0: 20, x1: 80, yT: 40, yB: 180, hd: 15 };
   const rsTop = x => headTopY(RS.x0, RS.x1, RS.yT, RS.hd, x);
-  const reactorBody = (jacketWhen = 'jacket') => [
+  const reactorBody = (jacketWhen = 'jacket', plain = false) => [
     path('M12 90 L12 165 A38 23 0 0 0 88 165 L88 90 Z', { fill: 'paper', when: jacketWhen }),
     stub(12, 160, 0, 160, { when: jacketWhen }), stub(88, 100, 100, 100, { when: jacketWhen }),
     // without a jacket the jacket ports become plain shell nozzles, so connected pipes still meet the body
     stub(20, 160, 0, 160, { when: '!' + jacketWhen }), stub(80, 100, 100, 100, { when: '!' + jacketWhen }),
     stub(20, 70, 0, 70), stub(80, 70, 100, 70),
-    stub(30, rsTop(30), 30, 30), stub(70, rsTop(70), 70, 30),
+    ...(plain ? [] : [stub(30, rsTop(30), 30, 30), stub(70, rsTop(70), 70, 30)]),
     vShell(RS.x0, RS.x1, RS.yT, RS.yB, RS.hd),
     stub(50, 180, 50, 200),
   ];
+
+  /** Shapes of the wide batch reactor (240 x 240). o.plain: no nozzles on the head, manhole only when switched on;
+   *  o.flange: body flange between head and shell. */
+  function wideReactor(o = {}) {
+    const mh = o.plain ? { when: 'manhole' } : {};
+    const X0 = 40, X1 = 200, YT = 50, YB = 196, HD = 34;
+    const top = x => headTopY(X0, X1, YT, HD, x);
+    return [
+      // jacket (behind the shell) and its connections
+      path('M30 102 L30 162 A90 44 0 0 0 210 162 L210 102 Z', { fill: 'paper', when: 'jacket' }),
+      stub(38, 180, 0, 180, { when: 'jacket' }), stub(210, 112, 240, 112, { when: 'jacket' }),
+      stub(46, 180, 0, 180, { when: '!jacket' }), stub(200, 112, 240, 112, { when: '!jacket' }),
+      // support lugs
+      rect(14, 104, 16, 4, { sw: SEC, fill: 'paper', when: 'lugs' }), line(16, 108, 30, 120, { sw: SEC, when: 'lugs' }),
+      rect(210, 104, 16, 4, { sw: SEC, fill: 'paper', when: 'lugs' }), line(224, 108, 210, 120, { sw: SEC, when: 'lugs' }),
+      ...[16, 20, 24, 28].map(x => line(x, 100, x - 3, 104, { sw: FINE, when: 'lugs' })),
+      ...[212, 216, 220, 224].map(x => line(x, 100, x + 3, 104, { sw: FINE, when: 'lugs' })),
+      // nozzles
+      ...(o.plain ? [] : [stub(64, top(64), 64, 20), stub(92, top(92), 92, 20), stub(174, top(174), 174, 20)]),
+      stub(X0, 92, 0, 92), stub(X1, 92, 240, 92), stub(X0, 142, 0, 142), stub(X1, 142, 240, 142),
+      stub(120, YB, 120, 240),
+      // manhole on the top head
+      line(141, top(141), 141, 30, mh), line(157, top(157), 157, 30, mh),
+      rect(136, 26, 26, 4, Object.assign({ sw: SEC, fill: 'paper' }, mh)), Object.assign(text(149, 21, 'MH', 7), mh),
+      // shell
+      vShell(X0, X1, YT, YB, HD),
+      // body flange with clamps between head and shell
+      ...(o.flange ? [rect(X0 - 8, 80, X1 - X0 + 16, 4, { sw: SEC, fill: 'paper' }), rect(X0 - 8, 84, X1 - X0 + 16, 4, { sw: SEC, fill: 'paper' }),
+        ...[X0 - 5, X1 + 5].map(x => rect(x - 1.5, 77, 3, 14, { sw: SEC, fill: 'paper' }))] : []),
+      ...limpet(X0, X1, 106, 162),
+      ...innerCoil(62, 178, 96, 140),
+      ...level(X0, X1, 112),
+      line(92, top(92), 92, 178, { sw: SEC, dash: 'dashed', when: 'dip' }),
+      // drive: motor on a gearbox, shaft into the vessel
+      ...agitator(120, 38, 162, 42, 188, 84),
+      rect(110, 26, 20, 12, { sw: SEC, fill: 'paper' }),
+      ...motor(120, 14, 10),
+      line(120, 0, 120, 4, { sw: FINE }),
+    ];
+  }
+
+  const WIDE_SIDE_PORTS = [port('inL', 0, 92, 'W'), port('inR', 240, 92, 'E'), port('sideL', 0, 142, 'W'), port('sideR', 240, 142, 'E'),
+    port('jacketIn', 0, 180, 'W'), port('jacketOut', 240, 112, 'E'), port('bottom', 120, 240, 'S'), sig('power', 120, 0, 'N')];
+  /** Reactor with a plain head: nozzles are added where they are needed ("Add nozzle" in Properties). */
+  const plainReactor = (id, name, legend, keywords, f = {}) => ({
+    id, name, tagPrefix: 'R', keywords: ['reactor', 'without nozzles', 'no head nozzles', 'plain head', 'blank head', ...keywords],
+    legend, w: 240, h: 240,
+    fields: [Object.assign({}, JACKET_FIELD, { default: f.jacket !== false }), Object.assign({}, COIL_FIELD, f.coil ? { default: f.coil } : {}),
+      Object.assign({}, IMPELLER_FIELD, { default: 'anchor' }), LEVEL_FIELD,
+      { key: 'manhole', label: 'Manhole', type: 'checkbox', default: false },
+      { key: 'dip', label: 'Dip pipe', type: 'checkbox', default: false },
+      { key: 'lugs', label: 'Support lugs', type: 'checkbox', default: true }],
+    ports: WIDE_SIDE_PORTS.map(q => Object.assign({}, q)),
+    shapes: wideReactor({ plain: true, flange: f.flange }),
+  });
 
   const columns = group(CR, [
     {
@@ -500,18 +620,55 @@
       id: 'reactor.stirred', name: 'Stirred Tank Reactor', tagPrefix: 'R',
       keywords: ['reactor', 'cstr', 'stirred', 'agitated', 'jacketed', 'batch reactor', 'autoclave', 'kettle', 'tank reactor'],
       legend: 'Stirred tank reactor', w: 100, h: 200,
-      fields: [JACKET_FIELD, IMPELLER_FIELD, LEVEL_FIELD],
+      fields: [JACKET_FIELD, COIL_FIELD, IMPELLER_FIELD, LEVEL_FIELD],
       ports: [port('feed1', 30, 30, 'N'), port('feed2', 70, 30, 'N'), port('inL', 0, 70, 'W'), port('inR', 100, 70, 'E'),
         port('jacketIn', 0, 160, 'W'), port('jacketOut', 100, 100, 'E'), port('bottom', 50, 200, 'S'),
         sig('power', 50, 0, 'N')],
       shapes: [
         ...reactorBody(),
+        ...limpet(20, 80, 92, 156),
+        ...innerCoil(27, 73, 76, 124),
         ...level(20, 80, 100),
         ...agitator(50, 25, 140, 18, 170, 50),
         ...motor(50, 15),
         line(50, 0, 50, 5, { sw: FINE }),
       ],
     },
+    {
+      // wide, P&ID-sheet style batch reactor (2:1 dished heads, jacket, lugs, manhole, gearbox + motor)
+      id: 'reactor.jacketed', name: 'Reactor – Jacketed (Wide, detailed)', tagPrefix: 'R',
+      keywords: ['reactor', 'jacketed reactor', 'glass lined', 'mseg', 'sslr', 'batch reactor', 'autoclave', 'kettle', 'wide', 'agitated',
+        'limpet', 'manhole', 'lug', 'r-601'],
+      legend: 'Jacketed reactor', w: 240, h: 240,
+      fields: [JACKET_FIELD, COIL_FIELD, Object.assign({}, IMPELLER_FIELD, { default: 'anchor' }), LEVEL_FIELD,
+        { key: 'dip', label: 'Dip pipe', type: 'checkbox', default: false },
+        { key: 'lugs', label: 'Support lugs', type: 'checkbox', default: true }],
+      ports: [port('top1', 64, 20, 'N'), port('top2', 92, 20, 'N'), port('top3', 174, 20, 'N'),
+        port('inL', 0, 92, 'W'), port('inR', 240, 92, 'E'), port('sideL', 0, 142, 'W'), port('sideR', 240, 142, 'E'),
+        port('jacketIn', 0, 180, 'W'), port('jacketOut', 240, 112, 'E'), port('bottom', 120, 240, 'S'),
+        sig('power', 120, 0, 'N')],
+      shapes: wideReactor(),
+    },
+    plainReactor('reactor.jacketedplain', 'Reactor – Jacketed (No head nozzles)', 'Jacketed reactor, plain head', ['jacket', 'wide', 'batch']),
+    {
+      id: 'reactor.stirredplain', name: 'Reactor – Jacketed, Narrow (No head nozzles)', tagPrefix: 'R',
+      keywords: ['reactor', 'without nozzles', 'no head nozzles', 'plain head', 'blank head', 'jacket', 'narrow', 'tall', 'stirred'],
+      legend: 'Jacketed reactor, narrow, plain head', w: 100, h: 200,
+      fields: [JACKET_FIELD, COIL_FIELD, IMPELLER_FIELD, LEVEL_FIELD],
+      ports: [port('inL', 0, 70, 'W'), port('inR', 100, 70, 'E'), port('jacketIn', 0, 160, 'W'), port('jacketOut', 100, 100, 'E'),
+        port('bottom', 50, 200, 'S'), sig('power', 50, 0, 'N')],
+      shapes: [
+        ...reactorBody('jacket', true),
+        ...limpet(20, 80, 92, 156),
+        ...innerCoil(27, 73, 76, 124),
+        ...level(20, 80, 100),
+        ...agitator(50, 25, 140, 18, 170, 50),
+        ...motor(50, 15),
+        line(50, 0, 50, 5, { sw: FINE }),
+      ],
+    },
+    plainReactor('reactor.limpet', 'Reactor – Limpet Coil (No head nozzles)', 'Limpet coil reactor, plain head', ['limpet', 'half pipe', 'coil', 'ss reactor'], { jacket: false, coil: 'limpet' }),
+    plainReactor('reactor.glasslined', 'Reactor – Glass-lined, Body Flange (No head nozzles)', 'Glass-lined reactor, plain head', ['glass lined', 'glr', 'msgl', 'mseg', 'body flange', 'clamps', 'jacket'], { flange: true }),
     {
       id: 'reactor.fixedbed', name: 'Fixed Bed Reactor', tagPrefix: 'R',
       keywords: ['reactor', 'fixed bed', 'packed bed', 'catalyst', 'catalytic', 'converter', 'adsorber'],
@@ -713,6 +870,18 @@
       ],
     },
     {
+      id: 'filter.carbon', name: 'Pressure Carbon / Sand Filter', tagPrefix: 'F',
+      keywords: ['carbon filter', 'pressure filter', 'activated carbon', 'sand filter', 'media filter', 'adsorber', 'bed filter', 'pcf'],
+      legend: 'Pressure carbon filter', w: 140, h: 60,
+      ports: [port('in', 0, 30, 'W'), port('out', 140, 30, 'E'), port('vent', 70, 0, 'N'), port('drain', 70, 60, 'S')],
+      shapes: [
+        stub(0, 30, 12, 30), stub(128, 30, 140, 30), stub(70, 10, 70, 0), stub(70, 50, 70, 60),
+        hShell(10, 130, 10, 50, 12),
+        line(42, 10, 42, 50, { sw: FINE }), line(98, 10, 98, 50, { sw: FINE }),
+        line(42, 10, 98, 50, { sw: FINE }), line(42, 50, 98, 10, { sw: FINE }),
+      ],
+    },
+    {
       id: 'filter.bag', name: 'Bag Filter', tagPrefix: 'F',
       keywords: ['filter', 'bag filter', 'filter bag', 'sock filter', 'housing', 'liquid filter'],
       legend: 'Bag filter', w: 60, h: 100,
@@ -770,6 +939,36 @@
         rect(108, 20, 12, 16, { sw: SEC, fill: 'paper' }),
         polyline([[14, 50], [16, 54], [90, 54], [92, 50]], { sw: FINE }),
         stub(60, 54, 60, 60),
+      ],
+    },
+    {
+      // Agitated Nutsch Filter Dryer: jacketed vessel, filter plate near the flat bottom, height-adjustable
+      // agitator (raise/lower arrow), filtrate out through the bottom plenum, side cake discharge.
+      id: 'filter.anfd', name: 'Agitated Nutsch Filter Dryer', tagPrefix: 'F',
+      keywords: ['anfd', 'nutsch', 'nutsche', 'nutsch filter', 'agitated nutsch filter dryer', 'filter dryer', 'filter drier',
+        'agitated filter', 'pharma filter', 'cake wash', 'vacuum dryer'],
+      legend: 'Agitated Nutsch filter dryer', w: 120, h: 160,
+      fields: [JACKET_FIELD],
+      ports: [port('feed', 40, 0, 'N'), port('vent', 80, 0, 'N'), port('jacketOut', 120, 60, 'E'), port('jacketIn', 0, 90, 'W'),
+        port('discharge', 120, 110, 'E'), port('filtrate', 60, 160, 'S'), sig('power', 60, 0, 'N')],
+      shapes: [
+        rect(12, 55, 96, 45, { fill: 'paper', when: 'jacket' }),
+        stub(12, 90, 0, 90, { when: 'jacket' }), stub(108, 60, 120, 60, { when: 'jacket' }),
+        stub(20, 90, 0, 90, { when: '!jacket' }), stub(100, 60, 120, 60, { when: '!jacket' }),
+        stub(100, 110, 120, 110),
+        stub(40, headTopY(20, 100, 30, 15, 40), 40, 0), stub(80, headTopY(20, 100, 30, 15, 80), 80, 0),
+        path('M20 45 A40 15 0 0 1 100 45 V130 L68 142 H52 L20 130 Z', PAPER),
+        // filter plate + filter medium
+        line(20, 120, 100, 120, { sw: SEC }),
+        line(20, 124, 100, 124, { sw: FINE, dash: 'dashed' }),
+        // agitator: shaft + plough blade just above the cake
+        line(60, 22, 60, 113, { sw: SEC }),
+        polyline([[27, 104], [31, 113], [89, 113], [93, 104]], { sw: SEC }),
+        // raise / lower indicator
+        line(74, 76, 74, 92, { sw: FINE }), arrowHead(74, 72, -90, 5, 2.2), arrowHead(74, 96, 90, 5, 2.2),
+        ...motor(60, 12),
+        line(60, 0, 60, 2, { sw: FINE }),
+        stub(60, 142, 60, 160),
       ],
     },
     {
@@ -901,6 +1100,26 @@
   }
 
   const solids = group(SH, [
+    {
+      id: 'dryer.flaker', name: 'Drum Flaker', tagPrefix: 'PK',
+      keywords: ['flaker', 'drum flaker', 'flaking', 'flakes', 'chill roll', 'cooling drum', 'solidifier', 'pastillator'],
+      legend: 'Drum flaker', w: 110, h: 90,
+      ports: [port('feed', 0, 70, 'W'), port('flakes', 110, 64, 'E'), port('coolIn', 40, 0, 'N'), port('coolOut', 60, 0, 'N'),
+        sig('power', 90, 0, 'N')],
+      shapes: [
+        stub(40, 0, 40, 18), stub(60, 0, 60, 18),
+        stub(0, 70, 16, 70),
+        path('M16 60 V82 H84 V60', PAPER),
+        line(20, 70, 80, 70, { sw: FINE, dash: 'dashed' }),
+        circle(50, 42, 28, PAPER),
+        circle(50, 42, 4, { sw: FINE }),
+        ...spinArrow(50, 42, 18, 200, 320),
+        line(76, 50, 98, 58, { sw: SEC }),
+        polyline([[94, 56], [104, 64], [110, 64]]),
+        line(90, 0, 90, 8, { sw: FINE }),
+        circle(90, 14, 6, PAPER), text(90, 16.5, 'M', 7),
+      ],
+    },
     {
       id: 'conveyor.belt', name: 'Belt Conveyor', tagPrefix: 'CV',
       keywords: ['conveyor', 'belt conveyor', 'belt', 'transport', 'solids', 'bulk handling', 'idler'],

@@ -385,6 +385,31 @@
     },
 
     {
+      id: 'elem.gauge.compound', name: 'Compound Gauge', category: 'Primary Elements',
+      keywords: ['compound gauge', 'vacuum gauge', 'pressure vacuum gauge', 'cg', 'manometer', 'local indicator'],
+      w: 40, h: 40, ports: [{ id: 'proc', x: 20, y: 40, dir: 'S' }],
+      tagPrefix: 'CG', showTag: true, labelPos: 'right', legend: 'Compound (pressure / vacuum) gauge',
+      shapes: [
+        line(20, 27, 20, 40),
+        rect(16.5, 30, 7, 5, { sw: 1.2 }),
+        ...dial(20, 14),
+        text(20, 20.5, 'C', 5.5, { bold: true }),
+      ],
+    },
+    {
+      id: 'elem.gauge.dp', name: 'Differential Pressure Gauge', category: 'Primary Elements',
+      keywords: ['dp gauge', 'dpg', 'differential pressure', 'delta p', 'filter dp', 'pressure drop', 'local indicator'],
+      w: 40, h: 44, ports: [{ id: 'hi', x: 8, y: 44, dir: 'S' }, { id: 'lo', x: 32, y: 44, dir: 'S' }],
+      tagPrefix: 'DPG', showTag: true, labelPos: 'right', legend: 'Differential pressure gauge',
+      shapes: [
+        line(8, 34, 8, 44), line(32, 34, 32, 44), line(8, 34, 32, 34),
+        line(20, 27, 20, 34),
+        ...dial(20, 14),
+        text(20, 20.5, 'ΔP', 5, { bold: true }),
+      ],
+    },
+
+    {
       id: 'elem.level.gauge', name: 'Level Gauge (Sight Glass)', category: 'Primary Elements',
       keywords: ['sight glass', 'level glass', 'gauge glass', 'reflex', 'level indicator', 'lg'],
       w: 20, h: 80,
